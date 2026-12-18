@@ -25,7 +25,7 @@ import {
   DERBY_MULT, JOKER_MULT,
 } from "../scoring.js";
 import {
-  isLocked, canSeePrediction, kickoffPassed, canSeeJoker, jokerFrozen, weekCloseInfo, isPostponed,
+  isLocked, canSeePrediction, kickoffPassed, canSeeJoker, jokerFrozen, weekCloseInfo, isPostponed, closeRule, matchCloseAt,
 } from "../lock.js";
 import { weekSummary, crowd, winterCup, cupOpponent, missedPrediction } from "../stats.js";
 import { REACTION_EMOJIS } from "../store.js";
@@ -34,7 +34,7 @@ import { h, crest, pointBadge, scoreControl, playerBadge, fmtScore, fmtKickoff, 
 import { segBar } from "./viz.js";
 import { takeFresh, maybeConfetti } from "./live.js";
 import { onceCard, pushCard } from "./moments.js";
-import { closeText, openWeekProgram, teamLink, matchContextPanel, goalList, shortName } from "./lig.js";
+import { closeText, openWeekProgram, teamLink, matchContextPanel, goalList, shortName, whenShort } from "./lig.js";
 import { seasonCta } from "./season.js";
 import { shareCard, weekCardSpec } from "./share.js";
 import { matchChips } from "./history.js";
@@ -274,6 +274,19 @@ function addContext(app, card, meta, week, idx, before) {
   set(open.has(key));
 }
 
+/**
+ * 13. iş, "mac" kipi: açık kartın meta satırında o maçın kapanışı ("kapanış 15:30"; başka gündeyse "kapanış Cum 19:00").
+ * Saat kesin değilse, kapanış maç saatiyse (0 dk) ya da hafta kipindeyse yok (durum satırı yeter).
+ */
+export function matchCloseNote(model, week, idx, locked) {
+  if (locked || closeRule(model).mode !== "mac") return null;
+  const f = model.fixtures?.[week]?.[idx];
+  const ko = f?.kickoff && !f.tentative ? Date.parse(f.kickoff) : NaN;
+  const at = matchCloseAt(model, week, idx);
+  if (!Number.isFinite(ko) || at === null || at === ko) return null;
+  return `kapanış ${whenShort(at, ko)}`;
+}
+
 function matchCard(app, week, idx, ctx) {
   const { state } = app;
   const model = state.model;
@@ -294,7 +307,9 @@ function matchCard(app, week, idx, ctx) {
 
   const warn = h("p", { class: "card-warn", role: "status" });
   // düzenlenen derbi kartında kalkan meta satırında değil, joker yıldızının yerinde ("×2" ile)
-  const meta = matchMeta(app, week, idx, locked, actual, [multTag(derby && !editable, isJoker && !editable)]);
+  const closeNote = matchCloseNote(model, week, idx, locked);
+  const meta = matchMeta(app, week, idx, locked, actual, [multTag(derby && !editable, isJoker && !editable),
+    closeNote ? h("span", { class: "match-close" }, closeNote) : null]);
   const side = h("span", { class: "match-mine" });
   meta.append(side);
 

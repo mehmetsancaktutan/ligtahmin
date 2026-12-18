@@ -4,6 +4,7 @@
 import { CLUBS, HALF_WEEK, SEASON_POINTS } from "../data.js";
 import { KIND_POINTS, DERBY_TEAMS, DERBY_MULT, JOKER_MULT, rulesFromWeek, RULES_OFF } from "../scoring.js";
 import { h, modal, toast, icon } from "./dom.js";
+import { closeRuleText } from "../lock.js";
 import {
   platformInfo, enablePush, disablePush, currentSubscription, canPromptInstall, promptInstall,
 } from "../push.js";
@@ -52,7 +53,7 @@ export function rulesList(model) {
   return [
     ["Puan", `Tam skor ${p.exact} · taraf ${p.outcome} · tutmayan ${p.wrong}`],
     ["Tahminsiz", "Tahmin girmediğin maç 0 puan."],
-    ["Kilit", "Haftanın ilk maçından 1 saat önce bütün tahminler ve joker kapanır."],
+    ["Kilit", closeRuleText(model)],
     multOn ? ["Joker", `Haftada 1 maç ×${JOKER_MULT} (derbi hariç)`] : null,
     multOn ? ["Derbi", `${derby} arasında ×${DERBY_MULT} · joker konmaz`] : null,
     ["Erteleme", `Kupa beklemez · devre ${HALF_WEEK + 1}'de donar`],

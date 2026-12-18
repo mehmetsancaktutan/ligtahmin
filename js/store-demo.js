@@ -51,6 +51,13 @@ function decorate(model, ext, t) {
   const goals = demoGoals();
   model.fixtures = baseFixtures();
   model.goals = dict();
+  // 13. iş: kapanış ayarı değişirken basılan kilit damgaları (yeniden açılışta da korunur)
+  for (const [w, row] of Object.entries(ext.locks || {})) {
+    for (const [i, at] of Object.entries(row)) {
+      const f = model.fixtures[Number(w)]?.[Number(i)];
+      if (f) f.lockedAt = at;
+    }
+  }
   for (let w = 1; w <= WEEKS; w++) {
     for (let i = 0; i < MATCHES_PER_WEEK; i++) {
       const f = model.fixtures[w][i];
@@ -82,8 +89,33 @@ function goalsFit(list, r) {
 
 const defaultExt = () => ({
   resultSource: {}, prefs: { reminders: true, results: true }, subs: [], invites: {}, reactions: null,
-  resultLog: null, seasonSeeded: false,
+  resultLog: null, seasonSeeded: false, locks: {},
 });
+
+/** Kilit damgaları {hafta: {maç: ISO}} (yalnız geçerli hafta/maç ve zaman). */
+function readLocks(v) {
+  const out = {};
+  if (!isPlainObject(v)) return out;
+  for (const [w, row] of Object.entries(v)) {
+    if (!isWeek(Number(w)) || !isPlainObject(row)) continue;
+    for (const [i, at] of Object.entries(row)) {
+      if (isIdx(Number(i)) && typeof at === "string" && Number.isFinite(Date.parse(at))) (out[w] ??= {})[i] = at;
+    }
+  }
+  return out;
+}
+
+/** Modelin kilit damgaları (persist için). */
+function locksOf(model) {
+  const out = {};
+  for (let w = 1; w <= WEEKS; w++) {
+    for (let i = 0; i < MATCHES_PER_WEEK; i++) {
+      const at = model.fixtures?.[w]?.[i]?.lockedAt;
+      if (at) (out[w] ??= {})[i] = at;
+    }
+  }
+  return out;
+}
 const LOG_MAX = 60;
 
 /**
@@ -199,6 +231,7 @@ export function createDemoStore(opts = {}) {
       storage.setItem(DEMO_KEY, JSON.stringify(record));
       const src = {};
       for (const w of Object.keys(model.resultSource || {})) src[w] = { ...model.resultSource[w] };
+      ext.locks = locksOf(model);
       storage.setItem(DEMO_EXT_KEY, JSON.stringify({ ...ext, resultSource: src }));
       persistent = true;
     } catch {
@@ -223,6 +256,7 @@ export function createDemoStore(opts = {}) {
       out.reactions = readReactions(v.reactions);
       out.resultLog = readLog(v.resultLog);
       out.seasonSeeded = v.seasonSeeded === true;
+      out.locks = readLocks(v.locks);
       return out;
     } catch {
       return defaultExt();

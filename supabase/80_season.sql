@@ -5,7 +5,8 @@
 -- Kurallar (js/store.js, js/lock.js, js/stats-season.js ile aynı):
 --   * Sezon: '2026-27' (public.current_season()). Yeni tabloların hepsinde season sütunu var; Mayıs'ta göç gerekmez.
 --   * Ayarlar (app_settings, yazma yalnız admin_set_setting): season_lock_at (ISO zaman, varsayılan 2027-01-15 12:00 TSİ),
---     relegation_count (1-6, varsayılan 3). Kilit geçtikten sonra season_lock_at ileri alınamaz (tahminler bir kez
+--     relegation_count (1-6, varsayılan 3), 13. iş: close_mode ("hafta" | "mac", varsayılan "hafta") ve close_before_min
+--     (0/15/30/60/120/180, varsayılan 60) — tahmin kapanışı (00_schema.sql KİLİT bölümü). Kilit geçtikten sonra season_lock_at ileri alınamaz (tahminler bir kez
 --     herkese açıldıysa yeniden yazılamaz; maç kilidindeki "yapışkan kilit" ile aynı düşünce).
 --   * Sonuç kaydı (result_log): results'a her yazma (ekleme, değişiklik, silme) tetikleyiciyle kaydedilir: kim (auth.uid();
 --     sunucu/cron için boş), kaynak, eski ve yeni skor, zaman. Tarayıcı tabloyu okuyamaz; admin_result_log() RPC'si.
@@ -30,7 +31,7 @@ language sql immutable set search_path = '' as $$
   select '2026-27'::text;
 $$;
 
--- ---------- AYARLAR ----------
+-- ======== AYARLAR (yeniden çalıştırılabilir — tools/build-setup.mjs "tur13" güncellemesi bu bölümü alır) ========
 
 -- JSON değer zaman damgası dizgesi mi (saat dilimli ISO)? Uygunsa null, değilse sebep.
 create or replace function private.json_ts_problem(v jsonb) returns text
@@ -71,11 +72,29 @@ begin
     alter table public.app_settings add constraint app_settings_half_freeze
       check (key <> 'half_freeze' or jsonb_typeof(value) = 'object');
   end if;
+  -- 13. iş: tahmin kapanışı (00_schema.sql KİLİT bölümü public.close_mode / public.close_before okur)
+  if not exists (select 1 from pg_constraint where conname = 'app_settings_close_mode') then
+    alter table public.app_settings add constraint app_settings_close_mode
+      check (key <> 'close_mode' or value in ('"hafta"'::jsonb, '"mac"'::jsonb));
+  end if;
+  if not exists (select 1 from pg_constraint where conname = 'app_settings_close_before_min') then
+    alter table public.app_settings add constraint app_settings_close_before_min
+      check (key <> 'close_before_min' or value in ('0'::jsonb, '15'::jsonb, '30'::jsonb, '60'::jsonb, '120'::jsonb, '180'::jsonb));
+  end if;
+  -- ayar değişince açık sitelere haber gitsin (Realtime; okuma politikası zaten herkese açık)
+  if exists (select 1 from pg_publication where pubname = 'supabase_realtime')
+     and not exists (select 1 from pg_publication_tables
+                      where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'app_settings') then
+    alter publication supabase_realtime add table public.app_settings;
+  end if;
 end $$;
 
+-- Kurulum varsayılanları: kapanış bugünkü kural (haftanın ilk maçından 1 saat önce, hepsi birden).
 insert into public.app_settings (key, value) values
   ('season_lock_at', '"2027-01-15T12:00:00+03:00"'::jsonb),
-  ('relegation_count', '3'::jsonb)
+  ('relegation_count', '3'::jsonb),
+  ('close_mode', '"hafta"'::jsonb),
+  ('close_before_min', '60'::jsonb)
   on conflict (key) do nothing;
 
 -- Sezon tahminlerinin kilitlendiği an; ayar yoksa ya da bozuksa varsayılan.
@@ -98,6 +117,12 @@ $$;
 --   rules_from_week   1-99 tam sayı (99 = kapalı)
 --   season_lock_at    saat dilimli ISO zaman dizgesi; kilit geçtiyse ileri alınamaz
 --   relegation_count  1-6 tam sayı
+--   close_mode        "hafta" | "mac" (13. iş)
+--   close_before_min  0 | 15 | 30 | 60 | 120 | 180 (13. iş)
+--   close_rule        {"close_mode": …, "close_before_min": …} (13. iş; ikisi ya da biri): iki ayarı TEK damgayla birlikte yazar
+--                     (Admin > Tahmin kapanışı "Kaydet"; ara bir kuralla damga basılmasın). Kendisi saklanmaz.
+-- Kapanış ayarı değişmeden ÖNCE o an kilitli bütün maçlar damgalanır (private.stamp_locks): değişiklik geriye dönük kilit
+-- açmaz (başkalarının tahmini bir kez göründüyse o maç yeniden tahmine açılmaz).
 -- half_freeze yalnız sunucu tarafından yazılır (private.freeze_half).
 create or replace function public.admin_set_setting(p_key text, p_value jsonb) returns jsonb
 language plpgsql security definer set search_path = '' as $$
@@ -120,6 +145,34 @@ begin
     if private.json_int_problem(p_value, 1, 6, false) is not null then
       raise exception 'relegation_count 1-6 arası tam sayı olmalı' using errcode = '22023';
     end if;
+  elsif p_key = 'close_mode' then
+    if p_value is null or p_value not in ('"hafta"'::jsonb, '"mac"'::jsonb) then
+      raise exception 'close_mode "hafta" ya da "mac" olmalı' using errcode = '22023';
+    end if;
+    perform private.stamp_locks();
+  elsif p_key = 'close_before_min' then
+    if p_value is null or p_value not in ('0'::jsonb, '15'::jsonb, '30'::jsonb, '60'::jsonb, '120'::jsonb, '180'::jsonb) then
+      raise exception 'close_before_min 0, 15, 30, 60, 120 ya da 180 olmalı' using errcode = '22023';
+    end if;
+    perform private.stamp_locks();
+  elsif p_key = 'close_rule' then
+    if p_value is null or jsonb_typeof(p_value) <> 'object'
+       or not (p_value ? 'close_mode' or p_value ? 'close_before_min')
+       or exists (select 1 from jsonb_object_keys(p_value) k where k not in ('close_mode', 'close_before_min')) then
+      raise exception 'close_rule {close_mode, close_before_min} nesnesi olmalı' using errcode = '22023';
+    end if;
+    if p_value ? 'close_mode' and p_value->'close_mode' not in ('"hafta"'::jsonb, '"mac"'::jsonb) then
+      raise exception 'close_mode "hafta" ya da "mac" olmalı' using errcode = '22023';
+    end if;
+    if p_value ? 'close_before_min'
+       and p_value->'close_before_min' not in ('0'::jsonb, '15'::jsonb, '30'::jsonb, '60'::jsonb, '120'::jsonb, '180'::jsonb) then
+      raise exception 'close_before_min 0, 15, 30, 60, 120 ya da 180 olmalı' using errcode = '22023';
+    end if;
+    perform private.stamp_locks();
+    insert into public.app_settings (key, value, updated_at)
+      select k, p_value->k, now() from unnest(array['close_mode', 'close_before_min']) k where p_value ? k
+      on conflict (key) do update set value = excluded.value, updated_at = now();
+    return p_value;
   else
     raise exception 'bilinmeyen ayar' using errcode = '22023';
   end if;
@@ -134,6 +187,7 @@ revoke all on function public.current_season(), public.season_lock_at(), public.
 grant execute on function public.current_season(), public.season_lock_at(), public.relegation_count(),
                           public.admin_set_setting(text, jsonb)
   to authenticated;
+-- ======== AYARLAR SONU ========
 
 -- ---------- SONUÇ KAYDI ----------
 
@@ -368,7 +422,8 @@ begin
   if not exists (select 1 from public.fixtures g where g.week = 18 and public.match_locked(g.week, g.idx)) then
     return null;
   end if;
-  -- 6. tur: dondurma anı = 18. haftanın kapanışı (week_close_at; ilk maçtan 1 saat önce) ya da daha erken bir kilit damgası
+  -- 6. tur: dondurma anı = 18. haftanın kapanışı (week_close_at; ilk maçtan 1 saat önce — 13. iş: ayara göre, "mac" kipinde
+  -- ilk maçın kapanışı) ya da daha erken bir kilit damgası
   select least(
            (select c from (select public.week_close_at(18::smallint) c) x where x.c <= now()),
            (select min(g.locked_at) from public.fixtures g where g.week = 18))

@@ -8,6 +8,7 @@
 //   "__SETTINGS__": { "rulesFromWeek": int }  (joker/derbi çarpanlarının başladığı hafta; yoksa 99 = kapalı),
 //   "__JOKERS__": { "<Oyuncu>": { "<hafta>": idx } }
 //   5. tur: "__SETTINGS__" ayrıca { "seasonLockAt": ISO, "relegationCount": 1-6 } (yalnız ayarlanmışsa),
+//   13. iş: ayrıca { "closeMode": "hafta"|"mac", "closeBeforeMin": 0|15|30|60|120|180 } (yalnız varsayılandan farklıysa),
 //   "__SEASON__": { "season": "2026-27", "picks": { "<Oyuncu>": { "champion"|"top4"|"relegated": [takım, ...] } },
 //                   "answers": { "<soru>": [takım, ...] } }   (sezon tahmini; yedekte kaybolmasın)
 //
@@ -20,6 +21,7 @@
 import { PLAYERS, isPlayer, isWeek, isIdx, isScore, MATCHES_PER_WEEK, SEASON, SEASON_QUESTIONS, isTeam } from "./data.js";
 import { dict, hasOwn, isPlainObject, canonicalInt, normalizeIso } from "./util.js";
 import { weekTable, resolvedWeeks, isComplete, RULES_OFF } from "./scoring.js";
+import { isCloseMode, isCloseBefore, DEFAULT_CLOSE_MODE, DEFAULT_CLOSE_BEFORE_MIN } from "./lock.js";
 
 const RESULTS_KEY = "__RESULTS__";
 const DEADLINES_KEY = "__DEADLINES__";
@@ -209,6 +211,14 @@ function readSettings(value, model, skipped) {
     if (Number.isInteger(v) && v >= 1 && v <= 6) model.settings.relegationCount = v;
     else skipped.push({ path: `/${SETTINGS_KEY}/relegationCount`, reason: `geçersiz (${shown(v)})` });
   }
+  if (hasOwn(value, "closeMode")) {
+    if (isCloseMode(value.closeMode)) model.settings.closeMode = value.closeMode;
+    else skipped.push({ path: `/${SETTINGS_KEY}/closeMode`, reason: `geçersiz (${shown(value.closeMode)})` });
+  }
+  if (hasOwn(value, "closeBeforeMin")) {
+    if (isCloseBefore(value.closeBeforeMin)) model.settings.closeBeforeMin = value.closeBeforeMin;
+    else skipped.push({ path: `/${SETTINGS_KEY}/closeBeforeMin`, reason: `geçersiz (${shown(value.closeBeforeMin)})` });
+  }
 }
 
 /** Sezon tahmini takım listesi: 1-6 bilinen, birbirinden farklı takım; değilse null. */
@@ -361,6 +371,10 @@ export function toLegacy(model) {
   if (lockAt) settings.seasonLockAt = lockAt;
   const rel = model.settings?.relegationCount;
   if (Number.isInteger(rel) && rel >= 1 && rel <= 6) settings.relegationCount = rel;
+  const cm = model.settings?.closeMode;
+  if (isCloseMode(cm) && cm !== DEFAULT_CLOSE_MODE) settings.closeMode = cm;
+  const cb = model.settings?.closeBeforeMin;
+  if (isCloseBefore(cb) && cb !== DEFAULT_CLOSE_BEFORE_MIN) settings.closeBeforeMin = cb;
   if (Object.keys(settings).length) record[SETTINGS_KEY] = settings;
   const jokers = {};
   for (const player of PLAYERS) {

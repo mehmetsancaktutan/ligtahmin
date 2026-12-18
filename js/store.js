@@ -49,7 +49,7 @@
 
 import { FIXTURES, PLAYERS, isPlayer, isWeek, isIdx, isScore, WEEKS, MATCHES_PER_WEEK, SEASON_QUESTIONS } from "./data.js";
 import { dict, hasOwn, isPlainObject, canonicalInt, normalizeIso } from "./util.js";
-import { isLocked, jokerProblem, seasonLocked, JOKER_DERBY_MESSAGE } from "./lock.js";
+import { isLocked, jokerProblem, seasonLocked, JOKER_DERBY_MESSAGE, isCloseMode, isCloseBefore, stampLocks } from "./lock.js";
 import { cloneModel, cleanTeamList } from "./legacy.js";
 import { isComplete, relegationCount, RULES_OFF } from "./scoring.js";
 
@@ -214,24 +214,53 @@ export function isoWithZone(value) {
 /** Admin ayarları (SQL admin_set_setting ile aynı kural). Anahtar → model.settings alanı. */
 export const SETTING_KEYS = Object.freeze({
   rules_from_week: "rulesFromWeek", season_lock_at: "seasonLockAt", relegation_count: "relegationCount",
+  close_mode: "closeMode", close_before_min: "closeBeforeMin",
 });
+/**
+ * Tahmin kapanışı ayarları (13. iş): değişmeden önce kilitli maçlar damgalanır (lock.stampLocks; SQL admin_set_setting).
+ * "close_rule" = {close_mode?, close_before_min?}: ikisini TEK damgayla birlikte yazar (Admin "Kaydet"); kendisi saklanmaz.
+ */
+export const CLOSE_SETTING_KEYS = Object.freeze(["close_mode", "close_before_min", "close_rule"]);
 
 /** Ayar değeri geçerli mi? null: evet; yoksa kullanıcıya gösterilecek kısa metin. */
 export function settingProblem(model, key, value, now = Date.now()) {
+  if (key === "close_rule") {
+    if (!isPlainObject(value)) return "Kapanış ayarı geçersiz.";
+    const keys = Object.keys(value);
+    if (!keys.length || keys.some((k) => k !== "close_mode" && k !== "close_before_min")) return "Kapanış ayarı geçersiz.";
+    for (const k of keys) { const p = settingProblem(model, k, value[k], now); if (p) return p; }
+    return null;
+  }
   if (!hasOwn(SETTING_KEYS, key)) return "Bilinmeyen ayar.";
   if (key === "rules_from_week") return Number.isInteger(value) && value >= 1 && value <= RULES_OFF ? null : "Hafta 1-99 olmalı (99 = kapalı).";
   if (key === "relegation_count") return Number.isInteger(value) && value >= 1 && value <= 6 ? null : "Düşen takım sayısı 1-6 olmalı.";
+  if (key === "close_mode") return isCloseMode(value) ? null : "Kapanış kipi geçersiz.";
+  if (key === "close_before_min") return isCloseBefore(value) ? null : "Süre 0, 15, 30, 60, 120 ya da 180 dakika olmalı.";
   const iso = isoWithZone(value);
   if (!iso) return "Tarih geçersiz (saat dilimli olmalı).";
   if (seasonLocked(model, now) && Date.parse(iso) > now) return "Sezon tahminleri kilitlendi; yeniden açılamaz.";
   return null;
 }
 
-/** Ayarı uygular (yerinde). season_lock_at normalleştirilmiş ISO olarak saklanır. */
+/**
+ * Ayarı uygular (yerinde). season_lock_at normalleştirilmiş ISO olarak saklanır. Kapanış ayarında önce o an kilitli maçlar
+ * damgalanır (geriye dönük kilit açılmaz; SQL admin_set_setting → private.stamp_locks ile aynı).
+ */
 export function applySetting(model, key, value, now = Date.now()) {
   const problem = settingProblem(model, key, value, now);
   if (problem) throw new StoreError("INVALID", problem, { key });
-  model.settings = { ...(model.settings || {}), [SETTING_KEYS[key]]: key === "season_lock_at" ? normalizeIso(value) : value };
+  if (CLOSE_SETTING_KEYS.includes(key)) stampLocks(model, now);
+  model.settings = { ...(model.settings || {}), ...settingFields(key, value) };
+}
+
+/** Ayarın model.settings alanları: {alan: değer} (close_rule iki alan; season_lock_at normalleştirilmiş ISO). */
+export function settingFields(key, value) {
+  if (key === "close_rule") {
+    const out = {};
+    for (const k of ["close_mode", "close_before_min"]) if (hasOwn(value, k)) out[SETTING_KEYS[k]] = value[k];
+    return out;
+  }
+  return { [SETTING_KEYS[key]]: key === "season_lock_at" ? normalizeIso(value) : value };
 }
 
 // ---------- 5. tur: sonuç güveni ----------

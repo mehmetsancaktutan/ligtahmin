@@ -86,7 +86,9 @@ test("KURULUM.sql (40_cron hariç) boş Supabase taklidinde baştan sona çalı�
                    "public.admin_result_log", "public.admin_result_warnings", "public.season_lock_at", "public.relegation_count",
                    "public.current_season", "private.freeze_half", "private.log_result",
                    "public.week_close_at", "public.week_closed", "private.stamp_locks", "public.admin_push_status",
-                   "private.mark_program", "private.pick_job", "private.pick_timeline", "private.apply_timeline_json"]) {
+                   "private.mark_program", "private.pick_job", "private.pick_timeline", "private.apply_timeline_json",
+                   "public.close_mode", "public.close_before", "public.match_close_at", "private.week_close_hafta",
+                   "private.match_close_mac"]) {
     assert.ok(fns.includes(f), f);
   }
   // kurulumdan sonraki adım (davet yolu): ilk admin kodu SQL Editor'den

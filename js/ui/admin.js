@@ -2,19 +2,25 @@
 // eski veriyi aktar, eski biçimde indir (demoda ayrıca yedeği aç, demoyu sıfırla).
 // 5. tur: yedek hatırlatması (7 günde bir; son "Eski biçimde indir" zamanı localStorage'da), sonuç uyarıları (gecikti /
 // otomatik takip bitti), sonuç kaydı (son 20), sezon ayarları (kilit, düşen sayısı) ve sezon tahmini cevapları.
-// 6. tur: "Haftanın kapanışı" (lock.weekCloseInfo: ilk maçtan 1 saat önce; son saatle öne alınır), Oyuncular'da her
+// 6. tur: "Haftanın kapanışı" (13. işten sonra kart adı "Bu haftaya son saat"; lock.weekCloseInfo: ilk maçtan 1 saat önce; son saatle öne alınır), Oyuncular'da her
 // oyuncunun bildirim durumu (store.pushStatus → admin_push_status; adres dönmez, yalnız var/yok).
+// 13. iş: "Tahmin kapanışı" kartı — kip (Haftanın ilk maçına göre · Her maç ayrı) + dakika (0/15/30/60/120/180) + tek satır
+// önizleme (seçili hafta); Kaydet ile app_settings close_mode / close_before_min (admin_set_setting; geriye dönük kilit açmaz).
+// Açık maçı hemen kapatacak değişiklikte kart "Kaydedince N maç hemen kapanır" der, Kaydet onay ister (closeImpact).
 
-import { FIXTURES, MATCHES_PER_WEEK, CLUBS, SEASON_QUESTIONS } from "../data.js";
+import { FIXTURES, MATCHES_PER_WEEK, WEEKS, CLUBS, SEASON_QUESTIONS } from "../data.js";
 import { isoToIstanbulInput, istanbulInputToIso, formatIstanbul } from "../util.js";
 import { h, scoreControl, sourceTag, fmtScore } from "./dom.js";
 import { weekHeader, matchMeta, teamRows, scoreCell } from "./predict.js";
-import { isLocked, seasonLockAt, seasonLocked, weekCloseInfo } from "../lock.js";
+import {
+  isLocked, seasonLockAt, seasonLocked, weekCloseInfo, closeRule, closeRuleText, closeRuleShort, stampLocks, matchCloseAt,
+  CLOSE_BEFORE_OPTIONS, beforeText,
+} from "../lock.js";
 import { isComplete, relegationCount } from "../scoring.js";
-import { playerBadge, toast, icon } from "./dom.js";
-import { inviteShareText, backupStatus } from "../store.js";
+import { playerBadge, toast, icon, modal } from "./dom.js";
+import { inviteShareText, backupStatus, cloneFull } from "../store.js";
 import { openSeasonPicker, lockText } from "./season.js";
-import { whenShort, hhmm, closeCountdown } from "./lig.js";
+import { whenShort, whenFull, atSuffix, hhmm, closeCountdown } from "./lig.js";
 
 /** İçe aktarma raporu (örnek veri ya da açılan yedek). */
 export function reportView(report) {
@@ -119,15 +125,16 @@ function resultCard(app, week, idx, editable) {
 /** Kapanış anının tam yazımı: "18 Ara Cum 19:00". */
 const closeFull = (iso) => formatIstanbul(iso);
 const SOURCE_TEXT = {
-  kickoff: "ilk maçtan 1 saat önce",
   tentative: "saatler kesin değil: ilk günden 2 gün önce 19:00",
   deadline: "senin koyduğun son saat",
   stamp: "kilit damgası",
 };
+/** Kapanış kaynağının metni ("kickoff" ayara göre: "ilk maçtan 1 saat önce" / "her maç 30 dk önce"). */
+const sourceText = (model, source) => (source === "kickoff" ? closeRuleShort(model) : SOURCE_TEXT[source] || "");
 
 /**
- * Haftanın kapanışı (6. tur): kural ilk maçtan 1 saat önce; admin son saatle öne alabilir (ilk maçtan 1 saat önceden geç
- * olamaz; saatler kesin değilse son saat tahminin yerine geçer). Kapanış kaynağı tek satırda.
+ * Haftanın kapanışı (6. tur): kural ilk maçtan 1 saat önce (13. iş: Tahmin kapanışı kartındaki ayara göre); admin son saatle
+ * öne alabilir (kickoff kuralından geç olamaz; saatler kesin değilse son saat tahminin yerine geçer). Kapanış kaynağı tek satırda.
  */
 function deadlinePanel(app, week) {
   const model = app.state.model;
@@ -139,14 +146,17 @@ function deadlinePanel(app, week) {
     type: "datetime-local", class: "input", value: iso ? isoToIstanbulInput(iso) : "",
     "aria-label": "Son saat (İstanbul)", disabled: app.readOnly(),
   });
-  const summary = at === null ? " · belli değil" : ` · ${info.closed ? "kapandı " : ""}${whenShort(at, now)}`;
+  const mac = info.mode === "mac";
+  // başlık "Bu haftaya son saat": özet admin'in koyduğu son saat (hesaplanan kapanış gövdedeki satırda)
+  const summary = iso ? ` · ${whenShort(Date.parse(iso), now)}` : " · yok";
+  const rule = closeRuleText(model).replace(/\.$/, "");
   return h("details", { class: "panel panel-fold", open: !!iso || info.tentative },
-    h("summary", { class: "panel-title" }, "Haftanın kapanışı", h("span", { class: "panel-sub" }, summary)),
+    h("summary", { class: "panel-title" }, "Bu haftaya son saat", h("span", { class: "panel-sub" }, summary)),
     at !== null
-      ? h("p", { class: "close-line" }, h("b", null, closeFull(info.at)), h("span", { class: "fine" }, ` · ${SOURCE_TEXT[info.source] || ""}`),
-        !info.closed ? h("span", { class: "fine" }, ` · ${closeCountdown(at - now)} kaldı`) : null)
+      ? h("p", { class: "close-line" }, h("b", null, closeFull(info.at)), h("span", { class: "fine" }, ` · ${sourceText(model, info.source)}`),
+        !info.closed ? h("span", { class: "fine" }, ` · ${mac ? "sıradaki maça " : ""}${closeCountdown(at - now)} kaldı`) : null)
       : h("p", { class: "fine" }, "Maç saatleri yok: kapanış için son saat koy."),
-    h("p", { class: "fine" }, `Kural: haftanın ilk maçından 1 saat önce bütün tahminler ve joker kapanır${at !== null ? ` (${hhmm(at)})` : ""}. Öne almak için son saat koy.`),
+    h("p", { class: "fine" }, `Kural: ${rule.charAt(0).toLocaleLowerCase("tr")}${rule.slice(1)}${at !== null && !mac ? ` (${hhmm(at)})` : ""}. Öne almak için son saat koy.`),
     h("div", { class: "row-wrap" },
       input,
       h("button", {
@@ -162,6 +172,142 @@ function deadlinePanel(app, week) {
         onclick: () => app.setDeadline(week, null),
       }, "Kaldır")),
     iso ? h("p", { class: "fine" }, `Son saat: ${formatIstanbul(iso)}${info.source !== "deadline" ? " · ilk maç daha erken, o geçerli" : ""}`) : null);
+}
+
+// ---------- 13. iş: tahmin kapanışı ayarı ----------
+const MODE_LABEL = Object.freeze({ hafta: "Haftanın ilk maçına göre", mac: "Her maç ayrı" });
+const minLabel = (m) => (m === 0 ? "Yok" : m % 60 === 0 ? `${m / 60} sa` : `${m} dk`);
+const minFull = (m) => (m === 0 ? "Maç saatinde" : `${beforeText(m)} önce`);
+
+/** Önizleme modeli: o an kilitli maçlar damgalı (ayar değişikliği geriye dönük kilit açmaz), ayar seçilenle. */
+export function previewCloseModel(model, mode, beforeMin, now) {
+  const m = cloneFull(model);
+  stampLocks(m, now);
+  m.settings = { ...(m.settings || {}), closeMode: mode, closeBeforeMin: beforeMin };
+  return m;
+}
+
+/**
+ * Kaydedince HEMEN kapanacak maç sayısı (bütün haftalar; sunucu private.stamp_locks gibi): şu an açık, seçilen ayarla kilitli.
+ * Bir kez kilitlenen maç damgalanır; ayarı geri almak açmaz (Kaydet bu sayı > 0 ise onay ister).
+ */
+export function closeImpact(model, mode, beforeMin, now) {
+  const pm = previewCloseModel(model, mode, beforeMin, now);
+  let n = 0;
+  for (let w = 1; w <= WEEKS; w++) {
+    for (let i = 0; i < MATCHES_PER_WEEK; i++) {
+      if (model.fixtures?.[w]?.[i] && !isLocked(model, w, i, now) && isLocked(pm, w, i, now)) n++;
+    }
+  }
+  return n;
+}
+
+/** Uyarı satırı ("" = uyarı yok): "Kaydedince 3 maç hemen kapanır; ayarı geri almak açmaz." */
+export const closeImpactText = (n) => (n > 0 ? `Kaydedince ${n} maç hemen kapanır; ayarı geri almak açmaz.` : "");
+
+/**
+ * Önizleme satırı (seçili hafta): "17. hafta: tahminler 16 Oca Cum 19:00'da kapanır" ("hafta" kipi) ya da
+ * "17. hafta: maçlar 16 Oca Cum 19:30 ile 18 Oca Paz 20:30 arasında tek tek kapanır" ("mac" kipi; yalnız açık maçlar).
+ */
+export function closePreviewText(model, week, now) {
+  const at = (ms) => `${whenFull(ms)}${atSuffix(hhmm(ms))}`;
+  if (closeRule(model).mode === "mac") {
+    let first = null, last = null, open = 0;
+    for (let i = 0; i < MATCHES_PER_WEEK; i++) {
+      if (isLocked(model, week, i, now)) continue;
+      open++;
+      const t = matchCloseAt(model, week, i);
+      if (t === null) continue;
+      if (first === null || t < first) first = t;
+      if (last === null || t > last) last = t;
+    }
+    if (!open) return `${week}. hafta: bütün maçlar kapandı`;
+    if (first === null) return `${week}. hafta: maç saatleri belli değil`;
+    if (first === last) return `${week}. hafta: kalan maç ${at(first)} kapanır`;
+    return `${week}. hafta: maçlar ${whenFull(first)} ile ${whenFull(last)} arasında tek tek kapanır`;
+  }
+  const info = weekCloseInfo(model, week, now);
+  if (info.at === null) return `${week}. hafta: maç saatleri belli değil`;
+  const t = Date.parse(info.at);
+  if (info.closed) return `${week}. hafta: tahminler kapandı · ${whenFull(t)}`;
+  return `${week}. hafta: tahminler ${info.source === "tentative" ? "en geç " : ""}${at(t)} kapanır`;
+}
+
+/**
+ * "Tahmin kapanışı" kartı (13. iş): iki seçenekli düğme (Haftanın ilk maçına göre · Her maç ayrı) + dakika seçici
+ * (0/15/30/60/120/180) + seçili haftanın önizlemesi. Seçim yerinde güncellenir; Kaydet yalnız değişen ayarı yazar.
+ */
+function closePanel(app, week) {
+  const { state } = app;
+  if (typeof state.store.setSetting !== "function" || state.store.mode === "yedek") return null;
+  const model = state.model;
+  const cur = closeRule(model);
+  const draft = { mode: cur.mode, beforeMin: cur.beforeMin };
+  const ro = app.readOnly();
+  const preview = h("p", { class: "close-preview", "aria-live": "polite" });
+  const ruleLine = h("p", { class: "fine" });
+  const warn = h("p", { class: "note note-warn close-warn", hidden: true });
+  const save = h("button", { type: "button", class: "btn btn-primary", disabled: true }, "Kaydet");
+  const modeBtns = new Map(), minBtns = new Map();
+  const paint = () => {
+    for (const [k, b] of modeBtns) { b.classList.toggle("is-on", k === draft.mode); b.setAttribute("aria-pressed", k === draft.mode ? "true" : "false"); }
+    for (const [k, b] of minBtns) { b.classList.toggle("is-on", k === draft.beforeMin); b.setAttribute("aria-pressed", k === draft.beforeMin ? "true" : "false"); }
+    const now = app.now();
+    const pm = previewCloseModel(model, draft.mode, draft.beforeMin, now);
+    preview.textContent = closePreviewText(pm, week, now);
+    ruleLine.textContent = closeRuleText(pm);
+    warn.textContent = closeImpactText(closeImpact(model, draft.mode, draft.beforeMin, now));
+    warn.hidden = !warn.textContent;
+    save.disabled = ro || (draft.mode === cur.mode && draft.beforeMin === cur.beforeMin);
+  };
+  const seg = (cls, label, items, map, pick) => h("div", { class: ["seg-ctl", cls], role: "group", "aria-label": label },
+    items.map(([k, text, full]) => {
+      const b = h("button", {
+        type: "button", class: "seg-btn", disabled: ro, title: full || null, "aria-label": full || null,
+        onclick: () => { pick(k); paint(); },
+      }, text);
+      map.set(k, b);
+      return b;
+    }));
+  // iki ayar tek çağrıda (close_rule): sunucu bir kez damgalar, ara bir kuralla kilit basılmaz
+  save.addEventListener("click", async () => {
+    if (draft.mode === cur.mode && draft.beforeMin === cur.beforeMin) return;
+    // açık maçı hemen kapatan değişiklik onaysız yazılmaz (bir kez kilitlenen maç damgalanır, geri açılmaz)
+    const n = closeImpact(model, draft.mode, draft.beforeMin, app.now());
+    if (n > 0) {
+      save.disabled = true;
+      const ok = await modal({
+        title: "Maçlar hemen kapanacak",
+        body: h("div", null,
+          h("p", null, h("b", null, `${n} maç`), " şu an tahmine açık; bu ayarla hemen kapanır ve herkesin tahmini açılır."),
+          h("p", null, "Ayarı sonra geri almak bu maçları yeniden açmaz.")),
+        buttons: [
+          { label: "Yine de kaydet", value: true, kind: "danger" },
+          { label: "Vazgeç", value: null, kind: "ghost" },
+        ],
+      });
+      if (!ok) { paint(); return; }
+    }
+    save.disabled = true;
+    await app.setSetting("close_rule", { close_mode: draft.mode, close_before_min: draft.beforeMin });
+  });
+  const open = (state.closePanelOpen ??= { v: false });
+  const panel = h("details", {
+    class: "panel panel-fold panel-close", open: open.v,
+    ontoggle: (e) => { open.v = e.currentTarget.open; },
+  },
+  h("summary", { class: "panel-title" }, "Tahmin kapanışı", h("span", { class: "panel-sub" }, ` · ${closeRuleShort(model)}`)),
+  h("div", { class: "set-row" },
+    h("span", { class: "set-k" }, "Neye göre kapansın"),
+    seg("seg-2 seg-wrap", "Kapanış kipi", Object.entries(MODE_LABEL).map(([k, t]) => [k, t]), modeBtns, (k) => { draft.mode = k; })),
+  h("div", { class: "set-row" },
+    h("span", { class: "set-k" }, "Maçtan ne kadar önce"),
+    seg("seg-6", "Kapanış süresi", CLOSE_BEFORE_OPTIONS.map((m) => [m, minLabel(m), minFull(m)]), minBtns, (k) => { draft.beforeMin = k; })),
+  h("div", { class: "set-row" }, preview, ruleLine, warn,
+    h("p", { class: "fine" }, "Kapanmış maçlar kapalı kalır. Değişiklik hemen herkese geçer."),
+    h("div", { class: "row-wrap" }, save)));
+  paint();
+  return panel;
 }
 
 /** Bir sözü gelecekte dolan panel (sunucu çağrısı). */
@@ -512,6 +658,8 @@ export function renderAdmin(app) {
   for (let i = 0; i < MATCHES_PER_WEEK; i++) list.append(resultCard(app, week, i, editable));
   view.append(h("h2", { class: "visually-hidden" }, "Gerçek skorlar"), list);
   view.append(deadlinePanel(app, week));
+  const cp = closePanel(app, week);
+  if (cp) view.append(cp);
   if (state.store.mode !== "yedek") view.append(conflictsPanel(app), syncPanel(app));
   const lp = logPanel(app);
   if (lp) view.append(lp);

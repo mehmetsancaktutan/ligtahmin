@@ -2,7 +2,7 @@
 // Yalnız aynı kökenli GET istekleri önbelleğe girer (önce ağ, olmazsa önbellek). Supabase ve diğer
 // kökenler (veri, giriş, supabase-js) hiç önbelleklenmez. Sürüm değişince eski önbellek silinir.
 
-const VERSION = "tahmin-v11-1";   // 11. tur genel kontrol: bütün modüller ilk kurulumda önbelleğe (ilk çevrimdışı açılış), bildirim rozeti, sunucu saati. Önceki: v10-2 (Supabase bağlandı, derbiye joker yok)
+const VERSION = "tahmin-v13-1";   // 13. iş: admin tahmin kapanışı ayarı. Önceki: v11-1 (11. tur genel kontrol), v10-2 (Supabase bağlandı, derbiye joker yok)
 // Uygulamanın açılması için gereken her dosya (sayfa, stil, BÜTÜN modüller, ikonlar). Kurulumda hepsi birden önbelleğe girer;
 // biri bile inmezse kurulum başarısız olur ve eski sürüm (tam önbelleğiyle) çalışmaya devam eder, tarayıcı sonra yeniden dener.
 // Modül eklenince/silinince bu liste de değişmeli: tools/test/static.test.js js/ ve css/ altındaki dosyalarla karşılaştırır.

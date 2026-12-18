@@ -171,8 +171,12 @@ function createFakeSupabase({ now = () => Date.now(), users, game = true } = {})
     admin_conflicts: () => [],
     admin_set_setting: ({ p_key, p_value }) => {
       if (!isAdmin()) return { error: { code: "42501", message: "yalnız admin" } };
-      const row = db.app_settings.find((r) => r.key === p_key);
-      if (row) row.value = p_value; else db.app_settings.push({ key: p_key, value: p_value });
+      // 13. iş: close_rule iki ayarı birlikte yazar (kendisi saklanmaz)
+      const pairs = p_key === "close_rule" ? Object.entries(p_value) : [[p_key, p_value]];
+      for (const [k, v] of pairs) {
+        const row = db.app_settings.find((r) => r.key === k);
+        if (row) row.value = v; else db.app_settings.push({ key: k, value: v });
+      }
       return p_value;
     },
     admin_result_log: ({ p_limit }) => (isAdmin()
@@ -438,14 +442,15 @@ test("supabase: şifre değiştirme en az 8 karakter; aynı şifre reddedilir", 
   await store.signIn("furkan", "yeni-sifre-123");
 });
 
-test("supabase: canlı güncelleme — results/fixtures/weeks/reactions/goals dinlenir (predictions ve jokers değil), çıkınca kanal kapanır", async () => {
+test("supabase: canlı güncelleme — results/fixtures/weeks/reactions/goals/app_settings dinlenir (predictions ve jokers değil), çıkınca kanal kapanır", async () => {
   const { store, client } = setup();
   const seen = [];
   const statuses = [];
   const off = store.subscribe((e) => seen.push(e.table), (ok) => statuses.push(ok));
   const ch = client.channels[0];
   // predictions dinlenmez: Realtime DELETE olaylarını RLS'siz yayar (bkz. 00_schema.sql)
-  assert.deepEqual(ch.handlers.map((x) => x.filter.table).sort(), ["fixtures", "goals", "reactions", "results", "weeks"]);
+  // 13. iş: app_settings (admin kapanış ayarını değiştirince açık siteler yeniden yükler)
+  assert.deepEqual(ch.handlers.map((x) => x.filter.table).sort(), ["app_settings", "fixtures", "goals", "reactions", "results", "weeks"]);
   assert.ok(ch.handlers.every((x) => x.type === "postgres_changes" && x.filter.schema === "public" && x.filter.event === "*"));
   ch.emit("results");
   ch.emit("weeks", "UPDATE");
@@ -836,4 +841,22 @@ test("supabase (11. tur): telefon saati yanlışsa sunucu saati (server_now) kil
     assert.equal(store.now(), NOW);
     assert.equal(client.calls.filter((c) => c.rpc === "server_now").length, 1);
   }
+});
+
+test("supabase (13. iş): kapanış ayarı tek RPC (close_rule), model hem yerelde hem yeniden yüklemede; oyuncu reddedilir", async () => {
+  const { store, client } = setup();
+  await store.signIn("furkan", "sifre-furkan");
+  await assert.rejects(store.setSetting("close_rule", { close_mode: "mac", close_before_min: 30 }), { code: "FORBIDDEN" });
+  await store.signOut();
+  await store.signIn("admin", "sifre-admin");
+  await store.load();
+  await assert.rejects(store.setSetting("close_rule", { close_mode: "maç" }), { code: "INVALID" });
+  const before = client.calls.length;
+  await store.setSetting("close_rule", { close_mode: "mac", close_before_min: 30 });
+  assert.equal(client.calls.length - before, 1, "tek çağrı");
+  assert.deepEqual(client.calls.at(-1), { rpc: "admin_set_setting", args: { p_key: "close_rule", p_value: { close_mode: "mac", close_before_min: 30 } } });
+  const m = await store.load();
+  assert.deepEqual([m.settings.closeMode, m.settings.closeBeforeMin], ["mac", 30]);
+  await store.setSetting("close_before_min", 0);
+  assert.equal((await store.load()).settings.closeBeforeMin, 0);
 });

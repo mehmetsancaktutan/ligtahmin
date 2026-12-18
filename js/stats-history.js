@@ -2,6 +2,7 @@
 // Puan her zaman scoring.js'ten (weekTable / pointsFor / multiplier); burada yalnız toplanır, sıralanır, eşleştirilir.
 //
 // GİZLİLİK (SPEC6): kapanmamış hafta (lock.js weekVisible = isWeekClosed) bu dosyadaki HİÇBİR fonksiyondan dönmez.
+// 13. iş: "mac" kipinde tek istisna matchPicks: kilitlenen maçın çipleri (yalnız o maç) hafta bitmeden açılır.
 // Toplu hesaplar closedModel(model, now) üzerinden yapılır: kapanmamış haftaların tahmini, jokeri ve sonucu çıkarılmış kopya.
 //
 //   closedWeeks(model, now)              kapanmış haftalar (artan)
@@ -16,7 +17,7 @@ import {
   isComplete, pointsFor, multiplier, weekTable, resolvedWeeks, isDerbyMatch, rulesActive, fixtureTeams, jokerOf,
   seasonTable, headToHead,
 } from "./scoring.js";
-import { weekVisible } from "./lock.js";
+import { weekVisible, closeRule, isLocked } from "./lock.js";
 import { compareNames, dict } from "./util.js";
 import {
   chronoMatches, predOf, ptsAt, ratio, longestStreak, scoredFor, mixOf, favoriteScores, teamTable, weekDone, doneAvg,
@@ -165,11 +166,14 @@ export function weekMatrix(model, week, now = Date.now()) {
 
 /**
  * Maç kartında "herkesin tahmini" çipleri (kapanmış hafta). Kapanmamış hafta / geçersiz maç: null.
+ * 13. iş: "mac" kipinde (her maç ayrı kapanır) maç kilitlenince o maçın çipleri açılır (hafta bitmeden; SQL predictions_read).
  * cells: weekMatrix hücreleriyle aynı biçim; viewer (oyuncuysa) önde, kalanlar PLAYERS sırasıyla.
  * @returns {null | {week, idx, actual: {home, away}|null, cells: [...]}}
  */
 export function matchPicks(model, week, idx, now = Date.now(), viewer = null) {
-  if (!isWeek(week) || !isIdx(idx) || !weekVisible(model, week, now)) return null;
+  if (!isWeek(week) || !isIdx(idx)) return null;
+  const open = closeRule(model).mode === "mac" ? isLocked(model, week, idx, now) : weekVisible(model, week, now);
+  if (!open) return null;
   const actual = copyScore(model.results?.[week]?.[idx]);
   const order = PLAYERS.includes(viewer) ? [viewer, ...PLAYERS.filter((p) => p !== viewer)] : [...PLAYERS];
   return { week, idx, actual, cells: order.map((p) => cellFor(model, p, week, idx, actual)) };

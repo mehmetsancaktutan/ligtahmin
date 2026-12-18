@@ -6,12 +6,12 @@
 import { isPlayer, isWeek, isIdx, isScore, CLUBS, SEASON, SEASON_QUESTIONS } from "./data.js";
 import { dict, normalizeIso } from "./util.js";
 import { emptyModel, toLegacy, cleanTeamList } from "./legacy.js";
-import { isLocked, JOKER_DERBY_MESSAGE } from "./lock.js";
+import { isLocked, JOKER_DERBY_MESSAGE, isCloseMode, isCloseBefore, stampLocks } from "./lock.js";
 import {
   StoreError, normalizeChanges, cloneFull, baseFixtures, RESULT_SOURCES,
   normalizeInviteCode, normalizeInviteStatus, passwordProblem, INVITE_ERROR,
   applyJoker, reactionProblem, reactionError, summarizeReactions,
-  seasonPickProblem, seasonError, applySeasonPick, applySeasonAnswer, settingProblem, SETTING_KEYS,
+  seasonPickProblem, seasonError, applySeasonPick, applySeasonAnswer, settingProblem, settingFields, CLOSE_SETTING_KEYS,
   normalizeResultLog, normalizeWarnings, cleanHalfFreeze, isoWithZone, goalsFromRows, normalizePushStatus,
 } from "./store.js";
 import { RULES_OFF, isDerbyMatch } from "./scoring.js";
@@ -21,7 +21,8 @@ const PAGE = 1000;   // PostgREST varsayılan en çok satır
 // predictions yayında değil (DELETE olayları RLS'siz yayılır; bkz. 00_schema.sql). Kendi kaydımızdan sonra zaten yükleriz.
 // reactions gizli değil (yayında); jokers yayında değil (predictions ile aynı neden).
 // goals (7. tur) gizli değil: yayında.
-const LIVE_TABLES = ["results", "fixtures", "weeks", "reactions", "goals"];
+// 13. iş: app_settings da (admin kapanış ayarını değiştirince açık siteler yeniden yükler)
+const LIVE_TABLES = ["results", "fixtures", "weeks", "reactions", "goals", "app_settings"];
 const LOGINS = new Set([...Object.values(PLAYER_LOGIN), ADMIN_LOGIN]);
 
 /** Supabase/PostgREST hatasını StoreError'a çevirir. */
@@ -61,7 +62,7 @@ const missingFn = (err) => {
 };
 
 /**
- * app_settings satırlarından ayarlar: {rulesFromWeek, seasonLockAt?, relegationCount?, halfFreeze?}.
+ * app_settings satırlarından ayarlar: {rulesFromWeek, seasonLockAt?, relegationCount?, closeMode?, closeBeforeMin?, halfFreeze?}.
  * rules_from_week yoksa ya da bozuksa kurallar kapalı (99); diğerleri bozuksa yok sayılır (varsayılan kullanılır).
  * half_freeze görüntüsündeki oyuncu kimlikleri idToName (Map<id, ad>) ile adlara çevrilir.
  */
@@ -77,6 +78,11 @@ export function settingsFrom(rows, idToName = null) {
     } else if (r?.key === "relegation_count") {
       const v = num(r.value);
       if (Number.isInteger(v) && v >= 1 && v <= 6) out.relegationCount = v;
+    } else if (r?.key === "close_mode") {
+      if (isCloseMode(r.value)) out.closeMode = r.value;
+    } else if (r?.key === "close_before_min") {
+      const v = num(r.value);
+      if (isCloseBefore(v)) out.closeBeforeMin = v;
     } else if (r?.key === "half_freeze" && r.value && typeof r.value === "object" && idToName) {
       const players = {};
       for (const [id, c] of Object.entries(r.value.players || {})) {
@@ -449,7 +455,11 @@ export function createSupabaseStore({ client, now = () => Date.now(), userAgent 
       }
       model = next;
     },
-    /** Admin ayarı: "rules_from_week" | "season_lock_at" | "relegation_count" (SQL admin_set_setting). */
+    /**
+     * Admin ayarı: "rules_from_week" | "season_lock_at" | "relegation_count" | "close_mode" | "close_before_min" | "close_rule"
+     * (SQL admin_set_setting). Kapanış ayarında sunucu önce kilitli maçları damgalar; yerel model de aynısını yapar
+     * (app.setSetting ardından modeli sunucudan yeniden yükler).
+     */
     async setSetting(key, value) {
       const s = await requireSession();
       if (!s.isAdmin) throw new StoreError("FORBIDDEN", "Yalnız admin değiştirir.");
@@ -458,7 +468,8 @@ export function createSupabaseStore({ client, now = () => Date.now(), userAgent 
       if (problem) throw new StoreError("INVALID", problem, { key });
       const v = key === "season_lock_at" ? normalizeIso(value) : value;
       await run(client.rpc("admin_set_setting", { p_key: key, p_value: v }), "Ayar kaydedilemedi.");
-      model.settings = { ...model.settings, [SETTING_KEYS[key]]: v };
+      if (CLOSE_SETTING_KEYS.includes(key)) stampLocks(model, clockNow());
+      model.settings = { ...model.settings, ...settingFields(key, v) };
     },
     async resultLog(limit = 20) {
       const s = await requireSession();

@@ -16,6 +16,16 @@ import { isPlayer } from "../data.js";
 import { seasonHeat, weekMatrix, matchPicks, closedWeeks } from "../stats.js";
 import { h, playerBadge, icon } from "./dom.js";
 import { fmt1, seqStep } from "./viz.js";
+import { closeRule, beforeText } from "../lock.js";
+
+/** Kapanmış hafta yokken tek satır (13. iş: kapanış ayarına göre). */
+function emptyHistoryText(model) {
+  const { mode, beforeMin } = closeRule(model);
+  if (mode === "mac") return "Haftanın bütün maçları kapanınca herkesin tahmini burada görünür.";
+  const b = beforeText(beforeMin);
+  return b ? `Tahminler haftanın ilk maçından ${b} önce kapanınca herkesinki burada görünür.`
+    : "Tahminler haftanın ilk maçı başlayınca kapanır; herkesinki burada görünür.";
+}
 
 /** Başlıklarda oyuncunun kısa adı (İstatistik'teki kafa kafaya tablosuyla aynı: ilk 3 harf). */
 export const shortP = (p) => p.slice(0, 3);
@@ -176,7 +186,7 @@ export function weeksSection(app) {
   const closed = closedWeeks(model, now);
   if (!closed.length) {
     return h("div", { class: "empty empty-sm" }, "Henüz kapanmış hafta yok.",
-      h("p", { class: "fine" }, "Tahminler haftanın ilk maçından 1 saat önce kapanınca herkesinki burada görünür."));
+      h("p", { class: "fine" }, emptyHistoryText(model)));
   }
   if (!closed.includes(state.histWeek)) state.histWeek = heat.weeks[0]?.week ?? closed[closed.length - 1];
   const focus = isPlayer(state.histPlayer) ? state.histPlayer : null;

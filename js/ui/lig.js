@@ -10,6 +10,7 @@ import {
 } from "../league.js";
 import { h, crest, modal, icon, fmtKickoff } from "./dom.js";
 import { lineChart, tableView, hBars, vizBlock } from "./viz.js";
+import { closeRuleText } from "../lock.js";
 
 const DAY = 86400000;
 const IST = 3 * 3600000;
@@ -77,12 +78,14 @@ export function closeCountdown(ms) {
 /**
  * Haftanın kapanış metni (durum satırı ve program penceresi aynı sözleri kullanır). info: lock.weekCloseInfo.
  * short: dar satır (kupa çipi / admin): "Tahminler" sözü düşer. Kapanalı 6 günden çok olduysa saat yazılmaz.
+ * 13. iş: "mac" kipinde (info.mode) açık haftada sıradaki maçın kapanışı: "Sıradaki maç 1 sa 20 dk sonra kapanıyor".
  * @returns {{state: "open"|"closed"|"unknown", text: (now) => string, tentative: boolean}}
  */
 export function closeText(info, { short = false } = {}) {
   if (!info || info.at === null) return { state: "unknown", tentative: false, text: () => "Saat belli değil" };
   const at = Date.parse(info.at);
-  const lead = short ? "" : "Tahminler ";
+  const mac = info.mode === "mac";
+  const lead = short ? (mac ? "Sıradaki " : "") : mac ? "Sıradaki maç " : "Tahminler ";
   if (info.closed) {
     return {
       state: "closed", tentative: false,
@@ -95,11 +98,14 @@ export function closeText(info, { short = false } = {}) {
   // saat kesin değilse geri sayım yanıltır ve kapanış yalnız bir üst sınırdır: "en geç" + tarih, gün ve saat
   // (kesinleşince geri sayım). Maçların gerçek saati gelince kapanış öne kayabilir.
   if (info.source === "tentative") {
-    return { state: "open", tentative: true, text: () => `${short ? "En geç" : "Tahminler en geç"} ${whenFull(at)}${atSuffix(hhmm(at))} kapanır` };
+    const tlead = mac ? (short ? "Sıradaki en geç" : "Sıradaki maç en geç") : short ? "En geç" : "Tahminler en geç";
+    return { state: "open", tentative: true, text: () => `${tlead} ${whenFull(at)}${atSuffix(hhmm(at))} kapanır` };
   }
   return {
     state: "open", tentative: false,
-    text: (now) => (at - now > 0 ? `${lead}${closeCountdown(at - now)} sonra kapanıyor` : `${short ? "K" : "Tahminler k"}apandı`),
+    // dar satırda (admin, kupa çipi) maç kipi kısa: "Sıradaki 1 sa 20 dk" (375 px'te ek çiple tek satır)
+    text: (now) => (at - now > 0 ? (mac && short ? `${lead}${closeCountdown(at - now)}` : `${lead}${closeCountdown(at - now)} sonra kapanıyor`)
+      : mac ? `${short ? "K" : "Sıradaki maç k"}apandı` : `${short ? "K" : "Tahminler k"}apandı`),
   };
 }
 
@@ -411,9 +417,10 @@ export function openWeekProgram(app, week, { progress = null } = {}) {
   if (ct.state === "open") {
     const at = Date.parse(p.close.at);
     const abs = whenFull(at);
+    const mac = p.close.mode === "mac";
     closeLine = ct.tentative
-      ? `Saatler belli değil · tahminler en geç ${abs}${atSuffix(hhmm(at))} kapanır`
-      : `Tahminler ${abs}${atSuffix(hhmm(at))} kapanıyor`;
+      ? `Saatler belli değil · ${mac ? "sıradaki maç" : "tahminler"} en geç ${abs}${atSuffix(hhmm(at))} kapanır`
+      : `${mac ? "Sıradaki maç" : "Tahminler"} ${abs}${atSuffix(hhmm(at))} kapanıyor`;
   } else closeLine = ct.state === "closed" ? ct.text(now) : "Kapanış saati belli değil";
   // tahmin ilerlemesi (durum satırındaki ayrı çip yerine burada): "Tahminin: 5/9 · 4 eksik" / "Tahminin: 9/9 tamam"
   const prog = typeof progress === "function" ? progress() : null;
@@ -431,7 +438,7 @@ export function openWeekProgram(app, week, { progress = null } = {}) {
     p.unknown.length ? h("section", { class: "pg-day" },
       h("h3", { class: "pg-day-k" }, "Saati bilinmeyen"),
       h("ul", { class: "pg-list" }, p.unknown.map(programRow))) : null,
-    h("p", { class: "fine" }, "Haftanın ilk maçından 1 saat önce bütün tahminler ve joker kapanır."));
+    h("p", { class: "fine" }, closeRuleText(app.state.model)));
   modal({ title: `${week}. hafta programı`, body, dismissable: true });
 }
 

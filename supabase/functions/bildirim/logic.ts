@@ -12,6 +12,17 @@
 //   önceki kademe artık gönderilmez. Sessiz saat (23:00–09:00) "24" ve "2"yi engeller: denk gelirse sessiz saat başlamadan
 //   önceki son turda (22:50'den itibaren) gönderilir; "son" sessiz saatte de gider. İki tarafı dolu olmayan (yarım) tahmin
 //   eksik sayılır (puanlanmaz). Sonucu girilmiş ve ertelenen/iptal maç "eksik" sayılmaz.
+// - 13. iş, kapanış ayarı (app_settings close_mode / close_before_min; index.ts okur, closeRuleFrom; js/lock.js closeRule ve
+//   SQL public.close_mode / close_before ile aynı): "hafta" (varsayılan) yukarıdaki kural, "kesin kickoff − 1 saat" adayı
+//   close_before_min dakikayla (0/15/30/60/120/180; varsayılan 60). "mac" kipinde her maç ayrı kapanır (matchClosesMs:
+//   kesin kickoff − N · tentatifse ve son saat yoksa o maçın günü − 2 gün 19:00 · son saat · o maçın damgası; kendi saati
+//   olmayan maç haftanın saatli maçlarının en geç adayında). "mac" kipinde hatırlatma KAPANIŞ GRUBU başına (aynı anda kapanan
+//   açık maçlar: sonuçsuz, damgasız, ertelenmemiş/iptal/yarıda kalmamış, kapanışı gelmemiş):
+//     "24"  yalnız haftanın ilk açık grubuna göre, o hafta hiç tahmini olmayana (anahtar hatirlat:<user>:<hafta>:24 — haftada bir)
+//     "2" / "son"  her grup için, o grubun maçlarından eksiği olana (anahtar hatirlat:<user>:<hafta>:<2|son>:<kapanış dakikası>);
+//           eksiği yoksa yalnız haftanın SON açık grubunda (son şans) jokeri olmayana "jokerini seçmedin".
+//   Metin: tek maç "GS–FB 19:30'da kapanıyor", çok maç "2 maç 19:30'da kapanıyor", ilk 24 saat "İlk maç yarın 19:30'da
+//   kapanıyor · 9 maç eksik", yalnız joker "Son maç 19:30'da kapanıyor · jokerini seçmedin". Sessiz saat kuralı aynı.
 // - Program bildirimi (7. tur): haftanın saatleri kesinleşince (20_sync weeks.program_at) bir kez, "hatırlatma" tercihine
 //   bağlı, sessiz saatte bekler: "17. hafta programı belli · ilk maç Cuma 20:00 · tahminler 19:00'da kapanıyor".
 //   Anahtar program:<hafta>. Yalnız son 48 saatte işaretlenmiş ve henüz kapanmamış hafta (ilk kurulumda geçmiş hafta yok).
@@ -36,7 +47,7 @@
 //   önce bir kez; yalnız üç soruyu tam girmemiş oyunculara. Kilitten 48 saatten az kala açılış bildirimi ayrıca gitmez.
 
 export const REMINDER_WINDOW_MIN = 120;
-export const CLOSE_BEFORE_MS = 60 * 60 * 1000;          // kapanış: ilk kesin maçtan 1 saat önce
+export const CLOSE_BEFORE_MS = 60 * 60 * 1000;          // varsayılan kapanış: ilk kesin maçtan 1 saat önce (13. iş: ayarlı)
 export const TENTATIVE_DAYS_BEFORE = 2;                 // tentatif hafta: ilk tentatif gün − 2 gün …
 export const TENTATIVE_CLOSE_HOUR = 19;                 // … 19:00 İstanbul
 export const REMINDER_TIERS = ["24", "2", "son"] as const;
@@ -243,7 +254,21 @@ export function prefsFor(prefs: PrefRow[], userId: string): { reminders: boolean
   return { reminders: p?.reminders !== false, results: p?.results !== false };
 }
 
-// ---------- Kilit (6. tur: haftalık) ----------
+// ---------- Kilit (6. tur: haftalık; 13. iş: ayarlı) ----------
+export type CloseMode = "hafta" | "mac";
+export interface CloseRule { mode: CloseMode; beforeMin: number }
+export const CLOSE_BEFORE_OPTIONS = [0, 15, 30, 60, 120, 180] as const;
+export const DEFAULT_CLOSE_RULE: CloseRule = Object.freeze({ mode: "hafta", beforeMin: 60 }) as CloseRule;
+
+/** app_settings değerlerinden kapanış kuralı (bozuk/eksikse varsayılan; SQL public.close_mode / close_before ile aynı). */
+export function closeRuleFrom(mode: unknown, beforeMin: unknown): CloseRule {
+  const n = typeof beforeMin === "string" && /^\d{1,3}$/.test(beforeMin) ? Number(beforeMin) : beforeMin;
+  return {
+    mode: mode === "mac" ? "mac" : "hafta",
+    beforeMin: Number.isInteger(n) && (CLOSE_BEFORE_OPTIONS as readonly number[]).includes(n as number) ? n as number : 60,
+  };
+}
+const ruleOf = (r?: CloseRule | null): CloseRule => r ?? DEFAULT_CLOSE_RULE;
 /** Ertelenen / iptal / yarıda kalan maç durumları (TheSportsDB strStatus). */
 export const OFF_STATUSES = new Set(["PST", "CANC", "ABD", "Match Postponed", "Match Cancelled", "Match Abandoned"]);
 /** Kapanış hesabına girmeyen durumlar (SQL week_close_at, js/lock.js POSTPONED_STATUSES ile aynı). */
@@ -265,7 +290,15 @@ export const MATCHES_PER_WEEK = 9;
  * (locked_at) en erken damga da aday: kapanmış hafta, ilk maç sonradan ertelense de yeniden açılmaz (hatırlatma gitmez).
  * fixtures: yalnız bu haftanın (ya da hepsi; hafta süzülür) satırları.
  */
-export function weekCloseMs(week: number, fixtures: FixtureRow[], deadline: string | null | undefined): number | null {
+export function weekCloseMs(
+  week: number, fixtures: FixtureRow[], deadline: string | null | undefined, rule?: CloseRule | null,
+): number | null {
+  const r = ruleOf(rule);
+  if (r.mode === "mac") {
+    let best: number | null = null;
+    for (const c of matchClosesMs(week, fixtures, deadline, r).values()) if (c != null && (best == null || c < best)) best = c;
+    return best;
+  }
   let firm: number | null = null, tent: number | null = null, stampMin: number | null = null, stamps = 0;
   for (const f of fixtures) {
     if (f.week !== week) continue;
@@ -278,11 +311,54 @@ export function weekCloseMs(week: number, fixtures: FixtureRow[], deadline: stri
   }
   const d = toMs(deadline ?? null);
   const c: number[] = [];
-  if (firm != null) c.push(firm - CLOSE_BEFORE_MS);
+  if (firm != null) c.push(firm - r.beforeMin * 60_000);
   if (tent != null && d == null) c.push(tentativeCloseMs(tent));
   if (d != null) c.push(d);
   if (stamps >= MATCHES_PER_WEEK && stampMin != null) c.push(stampMin);
   return c.length ? Math.min(...c) : null;
+}
+
+/**
+ * Haftanın maçlarının kapanışı (idx → ms|null). "hafta" kipinde hepsi haftanın kapanışı; "mac" kipinde maç başına
+ * (js/lock.js matchClosesMac, SQL private.match_close_mac ile aynı).
+ */
+export function matchClosesMs(
+  week: number, fixtures: FixtureRow[], deadline: string | null | undefined, rule?: CloseRule | null,
+): Map<number, number | null> {
+  const r = ruleOf(rule);
+  const rows = fixtures.filter((f) => f.week === week);
+  const out = new Map<number, number | null>();
+  if (r.mode !== "mac") {
+    const c = weekCloseMs(week, fixtures, deadline, r);
+    for (const f of rows) out.set(f.idx, c);
+    return out;
+  }
+  const d = toMs(deadline ?? null);
+  const own = new Map<number, number | null>();
+  let latest: number | null = null;
+  const timed = (f: FixtureRow) => toMs(f.kickoff) != null && !(f.status && POSTPONED_STATUSES.has(f.status));
+  for (const f of rows) {
+    if (!timed(f)) continue;
+    const t = toMs(f.kickoff)!;
+    const c = !f.kickoff_tentative ? t - r.beforeMin * 60_000 : d == null ? tentativeCloseMs(t) : null;
+    own.set(f.idx, c);
+    if (c != null && (latest == null || c > latest)) latest = c;
+  }
+  for (const f of rows) {
+    const cands: number[] = [];
+    const o = timed(f) ? own.get(f.idx) ?? null : latest;
+    if (o != null) cands.push(o);
+    if (d != null) cands.push(d);
+    const s = toMs(f.locked_at ?? null);
+    if (s != null) cands.push(s);
+    out.set(f.idx, cands.length ? Math.min(...cands) : null);
+  }
+  return out;
+}
+
+/** Maç kilitli mi (damga, sonuç ya da kapanışı geldi)? res: sonucu olan maçların anahtarları (mkey). */
+function lockedAt(f: FixtureRow, close: number | null | undefined, res: Set<string>, now: number): boolean {
+  return !!toMs(f.locked_at ?? null) || res.has(mkey(f.week, f.idx)) || (close != null && now >= close);
 }
 
 /** Haftanın en erken kesin (ertelenmemiş) kickoff'u (ms) ya da null. */
@@ -369,6 +445,8 @@ export interface ReminderInput {
   rulesFromWeek?: number;
   /** Takım kısa kodları (uyumluluk için; metinde kullanılmıyor). */
   teams?: TeamRow[];
+  /** 13. iş: kapanış ayarı (verilmezse varsayılan: "hafta", 60 dk). */
+  closeRule?: CloseRule | null;
 }
 
 /** "GS–FB" (kısa kod yoksa takımın adı). */
@@ -381,18 +459,80 @@ export function matchLabel(f: Pick<FixtureRow, "home" | "away">, shortByName: Ma
  * Hatırlatma penceresindeki haftalar: kapanışı gelecekte ve bir kademesi başlamış olanlar.
  * @returns [{week, closeMs, tier}] kapanışa göre sıralı
  */
-export function reminderWeeks(input: Pick<ReminderInput, "now" | "weeks" | "fixtures">) {
+export function reminderWeeks(
+  input: Pick<ReminderInput, "now" | "weeks" | "fixtures"> & { results?: ResultRow[]; closeRule?: CloseRule | null },
+) {
   const now = typeof input.now === "number" ? input.now : toMs(input.now as string | Date)!;
   const deadlines = new Map(input.weeks.map((w) => [w.week, w.deadline]));
   const weeks = new Set<number>([...input.fixtures.map((f) => f.week), ...input.weeks.map((w) => w.week)]);
+  const rule = ruleOf(input.closeRule);
+  const res = new Set((input.results ?? []).map((r) => mkey(r.week, r.idx)));
+  if (rule.mode === "mac") {
+    return macSlots(input.fixtures, deadlines, weeks, rule, res, now).map(({ week, closeMs, tier }) => ({ week, closeMs, tier }));
+  }
   const out: { week: number; closeMs: number; tier: ReminderTier }[] = [];
   for (const w of weeks) {
-    const c = weekCloseMs(w, input.fixtures, deadlines.get(w));
+    const c = weekCloseMs(w, input.fixtures, deadlines.get(w), rule);
     if (c == null) continue;
     const tier = currentTier(c, now);
     if (tier) out.push({ week: w, closeMs: c, tier });
   }
   return out.sort((a, b) => a.closeMs - b.closeMs || a.week - b.week);
+}
+
+/** "mac" kipinde hatırlatma yuvası: bir haftanın aynı anda kapanan açık maçları ve şu anki kademesi. */
+export interface ReminderSlot {
+  week: number; closeMs: number; tier: ReminderTier;
+  /** Eksik sayılacak maçlar: "24"te haftanın bütün açık maçları, "2"/"son"da yalnız bu grubun maçları. */
+  idxs: number[];
+  /** Haftanın son açık grubu (jokerin son şansı). */
+  last: boolean;
+}
+
+/** "mac" kipinde hatırlatma yuvaları (kapanışa göre sıralı). "24" yalnız haftanın ilk açık grubunda. */
+export function macSlots(
+  fixtures: FixtureRow[], deadlines: Map<number, string | null | undefined>, weeks: Iterable<number>, rule: CloseRule,
+  res: Set<string>, now: number,
+): ReminderSlot[] {
+  const out: ReminderSlot[] = [];
+  for (const w of weeks) {
+    const closes = matchClosesMs(w, fixtures, deadlines.get(w), rule);
+    const groups = new Map<number, number[]>();
+    for (const f of fixtures) {
+      if (f.week !== w || (f.status && OFF_STATUSES.has(f.status))) continue;
+      const c = closes.get(f.idx) ?? null;
+      if (c == null || lockedAt(f, c, res, now)) continue;
+      if (!groups.has(c)) groups.set(c, []);
+      groups.get(c)!.push(f.idx);
+    }
+    const sorted = [...groups.entries()].sort((a, b) => a[0] - b[0]);
+    const all = sorted.flatMap(([, idxs]) => idxs).sort((a, b) => a - b);
+    sorted.forEach(([closeMs, idxs], k) => {
+      const tier = currentTier(closeMs, now);
+      if (!tier || (tier === "24" && k > 0)) return;
+      out.push({ week: w, closeMs, tier, idxs: tier === "24" ? all : idxs.sort((a, b) => a - b), last: k === sorted.length - 1 });
+    });
+  }
+  return out.sort((a, b) => a.closeMs - b.closeMs || a.week - b.week);
+}
+
+/** "mac" kipinde yuva anahtarı: "24" haftada bir (hatirlat:<user>:<hafta>:24); "2"/"son" kapanış dakikasıyla. */
+export function slotKey(userId: string, week: number, tier: ReminderTier, closeMs: number): string {
+  return tier === "24" ? reminderKey(userId, week, tier) : `${reminderKey(userId, week, tier)}:${Math.floor(closeMs / 60_000)}`;
+}
+
+/**
+ * "mac" kipinde hatırlatma metni: "GS–FB 19:30'da kapanıyor" · "2 maç 19:30'da kapanıyor · jokerini seçmedin" ·
+ * "İlk maç yarın 19:30'da kapanıyor · 9 maç eksik" ("24") · "Son maç 19:30'da kapanıyor · jokerini seçmedin" (yalnız joker).
+ */
+export function macReminderText(
+  when: string, tier: ReminderTier, missing: number, noJoker: boolean, label: string | null = null,
+): string {
+  const joker = noJoker ? " · jokerini seçmedin" : "";
+  if (tier === "24") return `İlk maç ${when} kapanıyor · ${missing} maç eksik${joker}`;
+  if (missing === 0) return `Son maç ${when} kapanıyor · jokerini seçmedin`;
+  if (missing === 1 && label) return `${label} ${when} kapanıyor${joker}`;
+  return `${missing} maç ${when} kapanıyor${joker}`;
 }
 
 /** Uyumluluk: hatırlatma penceresindeki haftaların açık (sonuçsuz, ertelenmemiş) maçları. */
@@ -421,7 +561,9 @@ export function reminderText(when: string, missing: number, noJoker = false): st
 
 export function reminderTargets(input: ReminderInput): ReminderTarget[] {
   const now = typeof input.now === "number" ? input.now : toMs(input.now as string | Date)!;
-  const weeks = reminderWeeks(input);
+  const rule = ruleOf(input.closeRule);
+  if (rule.mode === "mac") return macReminderTargets(input, rule, now);
+  const weeks = reminderWeeks({ ...input, closeRule: rule });
   if (weeks.length === 0) return [];
   const allow = input.userIds ? new Set(input.userIds) : null;
   const sent = new Set(input.sentKeys ?? []);
@@ -467,12 +609,79 @@ export function reminderTargets(input: ReminderInput): ReminderTarget[] {
   return out;
 }
 
+/** "mac" kipinde hatırlatma hedefleri (yuva başına; bkz. dosya başı). */
+function macReminderTargets(input: ReminderInput, rule: CloseRule, now: number): ReminderTarget[] {
+  const res = new Set(input.results.map((r) => mkey(r.week, r.idx)));
+  const deadlines = new Map(input.weeks.map((w) => [w.week, w.deadline]));
+  const weekNums = new Set<number>([...input.fixtures.map((f) => f.week), ...input.weeks.map((w) => w.week)]);
+  const slots = macSlots(input.fixtures, deadlines, weekNums, rule, res, now);
+  if (slots.length === 0) return [];
+  const allow = input.userIds ? new Set(input.userIds) : null;
+  const sent = new Set(input.sentKeys ?? []);
+  const done = new Set(input.predictions.filter((p) => complete(p)).map((p) => `${p.player_id}:${mkey(p.week, p.idx)}`));
+  const any = new Set(input.predictions.map((p) => `${p.player_id}:${p.week}`));
+  const rfw = normRules(input.rulesFromWeek);
+  const fx = new Map(input.fixtures.map((f) => [mkey(f.week, f.idx), f]));
+  const onDerby = (j: JokerRow) => { const f = fx.get(mkey(j.week, j.idx)); return !!f && isDerby(f.home, f.away); };
+  const jokerWeeks = input.jokers
+    ? new Set(input.jokers.filter((j) => !onDerby(j)).map((j) => `${j.player_id}:${j.week}`))
+    : null;
+  const short = new Map((input.teams ?? []).map((t) => [t.name, t.short]));
+  const players = [...input.players].sort((a, b) => a.id - b.id);
+  const out: ReminderTarget[] = [];
+  // haftanın hâlâ açık maçları (joker ancak bunlardan derbi olmayana konabilir)
+  const openOf = new Map<number, FixtureRow[]>();
+  const openFor = (w: number) => {
+    if (!openOf.has(w)) {
+      const closes = matchClosesMs(w, input.fixtures, deadlines.get(w), rule);
+      openOf.set(w, input.fixtures.filter((f) =>
+        f.week === w && !(f.status && OFF_STATUSES.has(f.status)) && !lockedAt(f, closes.get(f.idx) ?? null, res, now)
+      ));
+    }
+    return openOf.get(w)!;
+  };
+  for (const sl of slots) {
+    const jokerOpen = openFor(sl.week).some((f) => !isDerby(f.home, f.away));
+    for (const pl of players) {
+      if (!pl.user_id) continue;
+      if (allow && !allow.has(pl.user_id)) continue;
+      if (!prefsFor(input.prefs, pl.user_id).reminders) continue;
+      const key = slotKey(pl.user_id, sl.week, sl.tier, sl.closeMs);
+      if (sent.has(key)) continue;
+      const miss = sl.idxs.filter((i) => !done.has(`${pl.id}:${mkey(sl.week, i)}`));
+      const noJoker = !!jokerWeeks && sl.week >= rfw && jokerOpen && !jokerWeeks.has(`${pl.id}:${sl.week}`);
+      if (sl.tier === "24" ? any.has(`${pl.id}:${sl.week}`) || miss.length === 0 : miss.length === 0 && !(noJoker && sl.last)) continue;
+      const f1 = miss.length === 1 ? fx.get(mkey(sl.week, miss[0])) : null;
+      const body = macReminderText(closeWhen(sl.closeMs, now), sl.tier, miss.length, noJoker, f1 ? matchLabel(f1, short) : null);
+      out.push({
+        userId: pl.user_id, playerId: pl.id, week: sl.week, tier: sl.tier, missing: miss.length, noJoker,
+        closeAt: isoKey(sl.closeMs), key,
+        payload: {
+          title: sl.tier === "son" ? "Son çağrı" : "Tahmin hatırlatma",
+          // takım kodu / sayı büyük harfle kalır; yalnız "Son maç" küçülür
+          body: sl.tier === "son" ? `Son çağrı · ${body.startsWith("Son ") ? `s${body.slice(1)}` : body}` : body,
+          url: `./?hafta=${sl.week}`, tag: `hatirlat-${sl.week}`,
+        },
+      });
+    }
+  }
+  return out;
+}
+
 // ---------- Program bildirimi (7. tur) ----------
 export interface ProgramTarget { week: number; key: string; payload: Payload; closeAt: string }
 
-/** "17. hafta programı belli · ilk maç Cuma 20:00 · tahminler 19:00'da kapanıyor" */
-export function programText(week: number, firstKickoffMs: number, closeMs: number): string {
+/**
+ * "17. hafta programı belli · ilk maç Cuma 20:00 · tahminler 19:00'da kapanıyor"; "mac" kipinde son parça
+ * "her maç 30 dk önce kapanıyor" (0 dk: "her maç başlayınca kapanıyor").
+ */
+export function programText(week: number, firstKickoffMs: number, closeMs: number, rule?: CloseRule | null): string {
   const first = `${istanbulWeekday(firstKickoffMs)} ${istanbulHM(firstKickoffMs)}`;
+  const r = ruleOf(rule);
+  if (r.mode === "mac") {
+    const b = r.beforeMin === 0 ? "" : r.beforeMin % 60 === 0 ? `${r.beforeMin / 60} saat` : `${r.beforeMin} dk`;
+    return `${week}. hafta programı belli · ilk maç ${first} · ${b ? `her maç ${b} önce kapanıyor` : "her maç başlayınca kapanıyor"}`;
+  }
   const sameDay = istDay(firstKickoffMs) === istDay(closeMs);
   const close = sameDay ? istanbulHMAt(closeMs) : `${istanbulWeekday(closeMs)} ${istanbulHMAt(closeMs)}`;
   return `${week}. hafta programı belli · ilk maç ${first} · tahminler ${close} kapanıyor`;
@@ -484,6 +693,7 @@ export function programText(week: number, firstKickoffMs: number, closeMs: numbe
  */
 export function programTargets(input: {
   now: Date | string | number; weeks: WeekRow[]; fixtures: FixtureRow[]; sentKeys?: Iterable<string>; recentHours?: number;
+  closeRule?: CloseRule | null;
 }): ProgramTarget[] {
   const now = typeof input.now === "number" ? input.now : toMs(input.now as string | Date)!;
   const since = now - (input.recentHours ?? PROGRAM_RECENT_HOURS) * 3_600_000;
@@ -493,11 +703,14 @@ export function programTargets(input: {
     const at = toMs(w.program_at ?? null);
     if (at == null || at < since || at > now || sent.has(programKey(w.week))) continue;
     const first = firstFirmKickoff(w.week, input.fixtures);
-    const close = weekCloseMs(w.week, input.fixtures, w.deadline);
+    const close = weekCloseMs(w.week, input.fixtures, w.deadline, input.closeRule);
     if (first == null || close == null || close <= now) continue;
     out.push({
       week: w.week, key: programKey(w.week), closeAt: isoKey(close),
-      payload: { title: "Maç programı", body: programText(w.week, first, close), url: `./?hafta=${w.week}`, tag: `program-${w.week}` },
+      payload: {
+        title: "Maç programı", body: programText(w.week, first, close, input.closeRule), url: `./?hafta=${w.week}`,
+        tag: `program-${w.week}`,
+      },
     });
   }
   return out;

@@ -935,7 +935,7 @@ const app = {
     await state.store.setSeasonAnswer(question, teams);
     state.model = await state.store.load();
   },
-  /** Admin ayarı (season_lock_at, relegation_count). */
+  /** Admin ayarı (season_lock_at, relegation_count; 13. iş: close_rule = tahmin kapanışı kipi + dakika birlikte). */
   async setSetting(key, value) {
     try {
       await state.store.setSetting(key, value);

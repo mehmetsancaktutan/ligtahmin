@@ -1769,3 +1769,12 @@ button.hx-row:hover .hx-wk { color: var(--text); }
   .team-name { font-size: 14px; }
   .vchips { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+/* 13. iş: Admin > Tahmin kapanışı */
+.seg-ctl.seg-wrap { margin: 0; }
+.seg-ctl.seg-wrap .seg-btn { font-size: 14.5px; line-height: 1.15; letter-spacing: 0; padding: 4px 6px; }
+.panel-close .seg-ctl { margin: 0; }
+.close-preview { margin: 0; font-weight: 700; font-size: 15px; font-variant-numeric: tabular-nums; }
+.close-warn { margin: 0; }
+.close-warn[hidden] { display: none; }
+/* 13. iş: maç kipinde açık kartın kapanışı (predict.js matchCloseNote) */
+.match-close { font-size: 12.5px; font-weight: 600; color: var(--muted); white-space: nowrap; }

@@ -30,6 +30,7 @@ import {
   type PrefRow,
   programTargets,
   reminderTargets,
+  closeRuleFrom,
   reminderTtl,
   resultKey,
   resultPayload,
@@ -223,10 +224,13 @@ async function runCron(db: SupabaseClient, send: Sender) {
       .then((r: PgRes) => must<FixtureRow[]>(r, "fixtures")),
     db.from("results").select("week, idx, home, away, source, updated_at").limit(1000)
       .then((r: PgRes) => must<ResultRow[]>(r, "results")),
-    db.from("app_settings").select("key, value").in("key", ["rules_from_week", "season_lock_at", "relegation_count"])
+    db.from("app_settings").select("key, value")
+      .in("key", ["rules_from_week", "season_lock_at", "relegation_count", "close_mode", "close_before_min"])
       .then((r: PgRes) => must<{ key: string; value: unknown }[]>(r, "app_settings")),
   ]);
   const setting = (k: string) => settings.find((s) => s.key === k)?.value;
+  // 13. iş: tahmin kapanışı ayarı (satır yoksa varsayılan: haftanın ilk maçından 1 saat önce, hepsi birden)
+  const closeRule = closeRuleFrom(setting("close_mode"), setting("close_before_min"));
 
   // yalnız oyunculara bağlı hesaplar ve admin'ler
   const subsByUser = groupSubs(subs, memberIds(players, admins.map((a) => a.user_id)));
@@ -235,7 +239,7 @@ async function runCron(db: SupabaseClient, send: Sender) {
   if (subsByUser.size === 0) return { ...summary, ...tally };
 
   // Gereken haftaların tahminleri (hatırlatma penceresi + bildirilecek haftalar). Sessiz saatte hafta sonucu bekler.
-  const remindWeeks = new Set(reminderWeeks({ now, weeks, fixtures }).map((w) => w.week));
+  const remindWeeks = new Set(reminderWeeks({ now, weeks, fixtures, results, closeRule }).map((w) => w.week));
   const announce = summary.quiet ? [] : weeksToAnnounce({ now, fixtures, results });
   const needWeeks = [...new Set([...remindWeeks, ...announce])];
   const [predictions, jokers, teams]: [PredictionRow[], JokerRow[], TeamRow[]] = needWeeks.length
@@ -253,7 +257,7 @@ async function runCron(db: SupabaseClient, send: Sender) {
   // (1) Hatırlatma: haftanın kapanışına göre kademe başına (24 sa / 2 sa / son çağrı) kullanıcı başına bir kez.
   //     Sessiz saatte 24 ve 2 saatlik kademe gönderilmez (logic.ts kademeyi sessiz saatten önceye alır); son çağrı gider.
   const targets = reminderTargets({
-    now, players, weeks, fixtures, results, predictions, prefs, userIds: subsByUser.keys(), jokers, rulesFromWeek, teams,
+    now, players, weeks, fixtures, results, predictions, prefs, userIds: subsByUser.keys(), jokers, rulesFromWeek, teams, closeRule,
   }).filter((t) => t.tier === "son" || !summary.quiet);
   const claimedR = await claimKeys(db, targets.map((t) => t.key));
   for (const t of targets) {
@@ -265,7 +269,7 @@ async function runCron(db: SupabaseClient, send: Sender) {
   }
 
   // (1b) Program belli oldu (20_sync weeks.program_at): herkese bir kez, "hatırlatma" tercihi açık olanlara; sessiz saatte bekler.
-  const programs = summary.quiet ? [] : programTargets({ now, weeks, fixtures });
+  const programs = summary.quiet ? [] : programTargets({ now, weeks, fixtures, closeRule });
   const claimedP = await claimKeys(db, programs.map((p) => p.key));
   for (const p of programs) {
     if (!claimedP.has(p.key)) continue;

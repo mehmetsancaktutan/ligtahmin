@@ -4,6 +4,12 @@ import {
   basePoints,
   bearerToken,
   buildPayload,
+  closeRuleFrom,
+  type CloseRule,
+  macReminderText,
+  macSlots,
+  slotKey,
+  matchClosesMs,
   byteLength,
   type FixtureRow,
   istanbulDayHM,
@@ -524,4 +530,120 @@ Deno.test("sezon tahmini hatırlatması: açılışta ve kilitten 48 saat önce,
   eq(seasonReminderTargets({ ...base, lockAt: null, now: "2026-12-22T10:00:00Z" }), [], "ayar yoksa yok");
   eq(seasonTtl(Date.parse("2027-01-15T08:00:00Z"), lockAt), 3600);
   eq(seasonTtl(Date.parse("2026-12-22T10:00:00Z"), lockAt), 86400);
+});
+
+// ---------- 13. iş: kapanış ayarı (close_mode / close_before_min; js/lock.js ve SQL ile aynı) ----------
+const MAC30: CloseRule = { mode: "mac", beforeMin: 30 };
+
+Deno.test("kapanış ayarı: closeRuleFrom varsayılanı; hafta kipinde dakika; mac kipinde maç başına (tentatif, ertelenen, son saat, damga)", () => {
+  eq(closeRuleFrom(undefined, undefined), { mode: "hafta", beforeMin: 60 });
+  eq(closeRuleFrom("mac", 30), { mode: "mac", beforeMin: 30 });
+  eq(closeRuleFrom("mac", "120"), { mode: "mac", beforeMin: 120 });
+  eq(closeRuleFrom("MAC", 45), { mode: "hafta", beforeMin: 60 }, "bozuk değer varsayılana");
+  const fixtures = wk(17, "2027-01-15T17:00:00Z", "2027-01-16T13:00:00Z", "2027-01-18T17:00:00Z");
+  for (const n of [0, 15, 30, 60, 120, 180]) {
+    eq(weekCloseMs(17, fixtures, null, { mode: "hafta", beforeMin: n }), Date.parse("2027-01-15T17:00:00Z") - n * 60_000, `hafta ${n}`);
+    const m = matchClosesMs(17, fixtures, null, { mode: "mac", beforeMin: n });
+    eq([...m.values()], [
+      Date.parse("2027-01-15T17:00:00Z") - n * 60_000, Date.parse("2027-01-16T13:00:00Z") - n * 60_000,
+      Date.parse("2027-01-18T17:00:00Z") - n * 60_000,
+    ], `mac ${n}`);
+    eq(weekCloseMs(17, fixtures, null, { mode: "mac", beforeMin: n }), Date.parse("2027-01-15T17:00:00Z") - n * 60_000, "mac: ilk kapanış");
+  }
+  eq(weekCloseMs(17, fixtures, null), Date.parse("2027-01-15T16:00:00Z"), "ayarsız: 6. tur kuralı");
+  // mac: tentatif maç kendi günü − 2 gün 19:00; ertelenen ve saatsiz maç en geç kapanışta; son saat; damga
+  const f2: FixtureRow[] = [
+    ...wk(17, "2027-01-15T17:00:00Z", "2027-01-16T13:00:00Z"),
+    { ...fx(17, 2, "2027-01-19T17:00:00Z"), kickoff_tentative: true },
+    { ...fx(17, 3, "2027-03-01T17:00:00Z"), status: "PST" },
+    fx(17, 4, null),
+    { ...fx(17, 5, "2027-01-16T13:00:00Z"), locked_at: "2027-01-14T09:00:00Z" },
+  ];
+  const m2 = matchClosesMs(17, f2, null, MAC30);
+  eq(m2.get(2), tentativeCloseMs(Date.parse("2027-01-19T17:00:00Z")), "tentatif");
+  eq(m2.get(3), Date.parse("2027-01-17T16:00:00Z"), "ertelenen: en geç aday (tentatif 17 Oca 19:00)");
+  eq(m2.get(4), m2.get(3), "saatsiz da");
+  eq(m2.get(5), Date.parse("2027-01-14T09:00:00Z"), "damga");
+  const m3 = matchClosesMs(17, f2, "2027-01-16T00:00:00Z", MAC30);
+  eq(m3.get(0), Date.parse("2027-01-15T16:30:00Z"), "son saatten önceki maç kendi kuralında");
+  eq(m3.get(1), Date.parse("2027-01-16T00:00:00Z"), "son saat daha erken");
+  eq(m3.get(2), Date.parse("2027-01-16T00:00:00Z"), "son saat tentatif tahmini yerine");
+});
+
+Deno.test("kademeler mac kipinde: kapanış grubu başına; '24' haftada bir; eksik yalnız o grubun maçları; anahtar kapanış dakikalı", () => {
+  // 0: Cuma 20:00 (kapanış 19:30), 1 ve 2: Cumartesi 16:00 (15:30), 3: Pazar 20:00 (19:30) İstanbul
+  const fixtures = wk(17, "2027-01-15T17:00:00Z", "2027-01-16T13:00:00Z", "2027-01-16T13:00:00Z", "2027-01-17T17:00:00Z");
+  const weeks = [{ week: 17, deadline: null }];
+  const teams = [{ name: "H17-0", short: "GS" }, { name: "A17-0", short: "FB" }, { name: "H17-3", short: "TS" }, { name: "A17-3", short: "BJK" }];
+  const full = (player_id: number, idx: number): PredictionRow => ({ player_id, week: 17, idx, home: 1, away: 0 });
+  const base = { players: PLAYERS.slice(0, 3), weeks, fixtures, results: [], prefs: [], closeRule: MAC30, teams };
+  // Batuhan hiç yok; Bora yalnız Cuma maçını girdi; Furkan Cumartesi'leri girdi, Cuma ve Pazar eksik
+  const predictions = [full(2, 0), full(3, 1), full(3, 2)];
+
+  // Perşembe 20:00 İstanbul: ilk grubun 24 saatlik kademesi — yalnız hiç tahmini olmayana, haftada bir
+  const t24 = reminderTargets({ ...base, now: "2027-01-14T17:00:00Z", predictions });
+  eq(t24.map((x) => [x.userId, x.tier, x.missing, x.key, x.payload.body]), [
+    ["u1", "24", 4, "hatirlat:u1:17:24", "İlk maç yarın 19:30'da kapanıyor · 4 maç eksik"],
+  ]);
+
+  // Cuma 18:00: ilk grubun (Cuma 19:30) 2 saatlik kademesi — yalnız Cuma maçı eksik olanlar (Bora girmiş)
+  const a = reminderTargets({ ...base, now: "2027-01-15T15:00:00Z", predictions });
+  eq(a.map((x) => [x.userId, x.tier, x.missing, x.payload.body]), [
+    ["u1", "2", 1, "GS–FB 19:30'da kapanıyor"],
+    ["u3", "2", 1, "GS–FB 19:30'da kapanıyor"],
+  ]);
+  const friMin = Math.floor(Date.parse("2027-01-15T16:30:00Z") / 60_000);
+  eq(a[0].key, `hatirlat:u1:17:2:${friMin}`);
+  eq(a[0].closeAt, "2027-01-15T16:30:00.000Z");
+
+  // Cumartesi 15:10: Cuma grubunun BÜTÜN anahtarları gönderilmiş olsa da Cumartesi grubu (15:30) ayrı hatırlatılır (son çağrı);
+  // Cuma maçı kilitli: eksik sayılmaz; Furkan Cumartesi'leri girdiği için çıkmaz
+  const sentFri = ["u1", "u2", "u3"].flatMap((u) => [reminderKey(u, 17, "24"), slotKey(u, 17, "2", Date.parse("2027-01-15T16:30:00Z")),
+    slotKey(u, 17, "son", Date.parse("2027-01-15T16:30:00Z"))]);
+  const b = reminderTargets({ ...base, now: "2027-01-16T12:10:00Z", predictions, sentKeys: sentFri });
+  eq(b.map((x) => [x.userId, x.tier, x.missing, x.payload.title, x.payload.body]), [
+    ["u1", "son", 2, "Son çağrı", "Son çağrı · 2 maç 15:30'da kapanıyor"],
+    ["u2", "son", 2, "Son çağrı", "Son çağrı · 2 maç 15:30'da kapanıyor"],
+  ]);
+  eq(b[0].key, `hatirlat:u1:17:son:${Math.floor(Date.parse("2027-01-16T12:30:00Z") / 60_000)}`);
+  // aynı an hafta kipinde: hafta kapandı → hatırlatma yok
+  eq(reminderTargets({ ...base, closeRule: undefined, now: "2027-01-16T12:10:00Z", predictions }), []);
+
+  // Pazar 17:40: son grup (TS–BJK 19:30) — Furkan'ın tek eksiği; kurallar haftasında jokeri yoksa notu
+  const c = reminderTargets({ ...base, now: "2027-01-17T14:40:00Z", predictions, jokers: [], rulesFromWeek: 16 });
+  eq(c.map((x) => [x.userId, x.missing, x.payload.body]), [
+    ["u1", 1, "TS–BJK 19:30'da kapanıyor · jokerini seçmedin"],
+    ["u2", 1, "TS–BJK 19:30'da kapanıyor · jokerini seçmedin"],
+    ["u3", 1, "TS–BJK 19:30'da kapanıyor · jokerini seçmedin"],
+  ]);
+  // son grupta tahmini tam ama jokeri yok → "Son maç … · jokerini seçmedin"; önceki grupta yalnız joker eksiği gönderilmez
+  const allIn = [0, 1, 2, 3].map((i) => full(1, i));
+  eq(reminderTargets({ ...base, players: PLAYERS.slice(0, 1), now: "2027-01-17T14:40:00Z", predictions: allIn, jokers: [], rulesFromWeek: 16 })
+    .map((x) => x.payload.body), ["Son maç 19:30'da kapanıyor · jokerini seçmedin"]);
+  eq(reminderTargets({ ...base, players: PLAYERS.slice(0, 1), now: "2027-01-15T15:00:00Z", predictions: allIn, jokers: [], rulesFromWeek: 16 }), []);
+  // sonucu girilen / damgalı maç yuvaya girmez; hepsi kapanınca yuva yok
+  const deadlines = new Map([[17, null]]);
+  const now0 = Date.parse("2027-01-15T10:00:00Z");
+  eq(macSlots(fixtures, deadlines, [17], MAC30, new Set(["17:0"]), now0).map((x) => x.idxs), []);   // 24 sa dışında
+  const stamped = fixtures.map((f) => f.idx === 0 ? { ...f, locked_at: "2027-01-15T09:00:00Z" } : f);
+  eq(macSlots(stamped, deadlines, [17], MAC30, new Set(), Date.parse("2027-01-15T15:00:00Z")).map((x) => [x.tier, x.idxs]), [["24", [1, 2, 3]]],
+    "Cuma maçı damgalı: ilk açık grup Cumartesi, 24 saatlik kademede");
+  eq(reminderWeeks({ now: "2027-01-17T16:40:00Z", weeks, fixtures, results: [], closeRule: MAC30 }), [], "hepsi kapandı");
+  // hafta kipi × dakika: kademe kapanışa göre kayar
+  const h0 = reminderWeeks({ now: "2027-01-15T15:00:00Z", weeks, fixtures, closeRule: { mode: "hafta", beforeMin: 0 } });
+  eq(h0.map((w) => [w.week, w.tier, w.closeMs]), [[17, "2", Date.parse("2027-01-15T17:00:00Z")]]);
+  const h180 = reminderWeeks({ now: "2027-01-15T13:40:00Z", weeks, fixtures, closeRule: { mode: "hafta", beforeMin: 180 } });
+  eq(h180.map((w) => [w.tier, w.closeMs]), [["son", Date.parse("2027-01-15T14:00:00Z")]]);
+  eq(macReminderText("19:00'da", "2", 3, false), "3 maç 19:00'da kapanıyor");
+});
+
+Deno.test("program bildirimi mac kipinde: 'her maç 30 dk önce kapanıyor'; kapanış ilk maçın kapanışı", () => {
+  const fixtures = wk(17, "2027-01-15T17:00:00Z", "2027-01-16T13:00:00Z");
+  const weeks = [{ week: 17, deadline: null, program_at: "2027-01-12T10:00:00Z" }];
+  const t = programTargets({ now: "2027-01-12T10:05:00Z", weeks, fixtures, closeRule: MAC30 });
+  eq(t.map((x) => [x.payload.body, x.closeAt]), [["17. hafta programı belli · ilk maç Cuma 20:00 · her maç 30 dk önce kapanıyor", "2027-01-15T16:30:00.000Z"]]);
+  eq(programText(17, Date.parse("2027-01-15T17:00:00Z"), Date.parse("2027-01-15T17:00:00Z"), { mode: "mac", beforeMin: 0 }),
+    "17. hafta programı belli · ilk maç Cuma 20:00 · her maç başlayınca kapanıyor");
+  eq(programText(17, Date.parse("2027-01-15T17:00:00Z"), Date.parse("2027-01-15T15:00:00Z"), { mode: "hafta", beforeMin: 120 }),
+    "17. hafta programı belli · ilk maç Cuma 20:00 · tahminler 18:00'de kapanıyor");
 });
