@@ -1,0 +1,56 @@
+# Supabase uyku önleme: ücretsiz proje bir hafta hiç istek almazsa durdurulur (pg_cron ve bildirim de durur).
+# Devre arasında 3,5 hafta maç yok; kimse siteyi açmasa da proje uyanık kalsın diye haftada 2 kez TEK okuma isteği.
+#
+# Anahtar: depo sırrı (secret) GEREKMEZ. Proje adresi ve publishable key (sb_publishable_...) zaten herkese açık;
+# sitede js/config.js içinde duruyorlar ve güvenliği veritabanındaki kurallar (RLS) sağlıyor. Bu iş ikisini de
+# js/config.js'ten okur. config.js boşsa (site demo modundaysa) hiçbir istek atmadan başarıyla biter.
+# Okunan tablo: public.teams (girişten önce de herkese açık; kişisel veri yok). Yazma yok.
+#
+# Not: GitHub, 60 gün hiç commit almayan herkese açık depolarda zamanlanmış işleri kendiliğinden kapatır.
+# Kapandıysa Actions sekmesinde bu işi yeniden "Enable" et. Elle denemek için: Actions → Uyku önleme → Run workflow.
+name: Uyku önleme
+
+on:
+  schedule:
+    - cron: "17 6 * * 1"   # Pazartesi 09:17 İstanbul
+    - cron: "17 6 * * 4"   # Perşembe 09:17 İstanbul
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: js/config.js
+          sparse-checkout-cone-mode: false
+      - name: Supabase'e tek okuma isteği
+        shell: bash
+        run: |
+          set -euo pipefail
+          url=$(sed -n 's/^export const SUPABASE_URL = "\([^"]*\)";.*/\1/p' js/config.js | head -n1)
+          key=$(sed -n 's/^export const SUPABASE_PUBLISHABLE_KEY = "\([^"]*\)";.*/\1/p' js/config.js | head -n1)
+          if [ -z "$url" ] || [ -z "$key" ]; then
+            echo "js/config.js boş (demo modu): istek atılmadı."
+            exit 0
+          fi
+          if ! [[ "$url" =~ ^https://[a-z0-9-]+\.supabase\.co/?$ ]]; then
+            echo "SUPABASE_URL beklenen biçimde değil." >&2
+            exit 1
+          fi
+          if ! [[ "$key" =~ ^sb_publishable_[A-Za-z0-9_-]{10,}$ ]]; then
+            echo "Yalnız publishable key kullanılır; config.js'teki anahtar uygun değil." >&2
+            exit 1
+          fi
+          code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 30 \
+            -H "apikey: ${key}" \
+            "${url%/}/rest/v1/teams?select=name&limit=1")
+          echo "HTTP ${code}"
+          if [ "$code" != "200" ]; then
+            echo "Supabase yanıt vermedi (durdurulmuş olabilir): panelden Restore ile aç." >&2
+            exit 1
+          fi

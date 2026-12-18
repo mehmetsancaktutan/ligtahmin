@@ -1,0 +1,99 @@
+/* Tek tarz: Gece (8. tur, Mehmet 13 Ara: "gece teması iyi aga bu olsun sadece diğerleri olmasın").
+   Bileşenler yalnız bu değişkenleri kullanır (css/app.css). index.html'de data-theme="gece" sabit. */
+
+:root {
+  color-scheme: dark;
+  --font-display: "Barlow Condensed", "Arial Narrow", system-ui, sans-serif;
+  --font-body: "Barlow", system-ui, -apple-system, "Segoe UI", sans-serif;
+
+  --bg: #1a0a20;
+  --bg-image:
+    radial-gradient(120% 60% at 50% -10%, #3a1544 0%, transparent 60%),
+    radial-gradient(80% 40% at 100% 100%, #2a0f30 0%, transparent 70%);
+  --surface: #241029;
+  --surface-2: #2d1533;
+  --surface-3: #391b40;
+  --line: rgba(255, 255, 255, 0.09);
+  --line-strong: rgba(255, 255, 255, 0.18);
+  --text: #fbf6ff;
+  --muted: rgba(251, 246, 255, 0.74);
+  --faint: rgba(251, 246, 255, 0.5);
+
+  --accent: #f0c341;
+  --on-accent: #241029;
+  --accent-soft: rgba(240, 195, 65, 0.13);
+  --danger: #e0554f;
+
+  --exact: #3fbf86;
+  --outcome: #f3a03a;
+  --wrong: #ec5d57;
+  --none: rgba(251, 246, 255, 0.55);
+
+  --board-bg: #0d0410;
+  --board-ink: #ffd25a;
+  --board-line: rgba(255, 210, 90, 0.18);
+  --board-glow: 0 0 12px rgba(255, 196, 60, 0.35);
+
+  --header-bg: #1a0a20;
+  --header-ink: var(--text);
+  --tab-active-bg: var(--accent);
+  --tab-active-ink: var(--on-accent);
+
+  --crest-bg: rgba(255, 255, 255, 0.92);   /* koyu dış hatlı logolar koyu kartta kaybolmasın */
+  --crest-ring: rgba(240, 195, 65, 0.5);
+
+  --status-bg: #1a0a20;
+  --ball-ink: #1a0a20;
+  --alert-bg: #2a0f14;
+  --alert-ink: #ffd6d6;
+  --alert-line: #e5484d;
+  --alert-mark-ink: #2a0f14;
+
+  --radius: 16px;
+  --radius-sm: 10px;
+  --card-border: 1px solid var(--line);
+  --shadow: 0 10px 30px rgba(0, 0, 0, 0.25);
+  --pts-shape: 999px;
+}
+
+/* =====================================================================
+   4. tur: grafik renkleri (dataviz yöntemi; doğrulama: araclar/palet.mjs + validate_palette.js)
+   --p1..--p7  oyuncu kategorik paleti, oyuncu sırasına (id 1..7) SABİT bağlı; palette.md slot 1–7
+               (Gece: dark sütunu). Renk tek başına kimlik değil: ad etiketi/rozet yanında.
+   --seq-1..6  sıralı tek renk rampa (tarzın vurgusu → yüzey, OKLab); --seq-ink-n o hücrenin yazısı (AA ≥ 4.5)
+   --mix-*     1/X/2 (ev · beraberlik · deplasman): oyuncu paletinden ayrı üç nötr ton (ev en belirgin, beraberlik ve
+               deplasman ayrı açıklıkta); --mix-*-ink parçanın içindeki yazı (AA ≥ 4.5; araclar/kontrast-v4b.mjs)
+   --viz-col   sütun grafikleri: vurgudan sakin ton (yüzeye ≥ 3:1)
+   ===================================================================== */
+:root {
+  --p1: #338ced; --p2: #e76624; --p3: #00a888; --p4: #d28e05; --p5: #e24d8b; --p6: #0aac23; --p7: #9887ef;
+  --seq-1: #352030; --seq-2: #4e3738; --seq-3: #694f3f; --seq-4: #866843; --seq-5: #b99446; --seq-6: #f0c341;
+  --seq-ink-1: #fbf6ff; --seq-ink-2: #fbf6ff; --seq-ink-3: #fbf6ff; --seq-ink-4: #fbf6ff; --seq-ink-5: #241029; --seq-ink-6: #241029;
+  --mix-home: #f1eaf5; --mix-draw: #52465a; --mix-away: #9a8aa3;
+  --mix-home-ink: #241029; --mix-draw-ink: #ffffff; --mix-away-ink: #1a0a20; --on-status: #1a0a20;
+  --viz-grid: rgba(255, 255, 255, 0.08);
+  --viz-axis: rgba(255, 255, 255, 0.24);
+  --viz-dim: rgba(251, 246, 255, 0.36);
+  --viz-bar: var(--accent);
+  --viz-col: #866843;
+}
+
+/* 7. tur: maç sonucu (G galibiyet · B beraberlik · M mağlubiyet) — harf her zaman kutunun içinde (renk tek başına anlam
+   taşımaz). İç yazı AA ≥ 4.5, kutu yüzeye ≥ 3:1 (araclar/kontrast denetimi; raporda). */
+:root {
+  --res-g: #3fbf86; --res-g-ink: #10241a;
+  --res-b: #9a8aa3; --res-b-ink: #1a0a20;
+  --res-m: #ec5d57; --res-m-ink: #1a0a20;
+}
+
+/* 9. tur: Puan > Haftalar ısı tablosu — tek ton (altın, OKLCH h 82) sıralı rampa, düşükten yükseğe. Gece yüzeyinde (#241029)
+   validate_palette.js --ordinal: monoton L, adım ΔL ≥ 0.06, en koyu basamak 2.06:1, ton yayılımı 6°. v8 düzeltme: rampa genişletildi
+   (L 0.415→0.885, doygunluk 0.04→0.16; orta değerler ayrışsın, en yüksek parlak altın; araclar/v8/palet-v8b.mjs).
+   --heat-ink-n: o hücrenin sayısı (AA ≥ 4.5; en düşük 4.88:1). Renk tek başına anlam taşımaz: sayı her hücrede yazılı.
+   --dv-a / --dv-b: Karşılaştır'daki ıraksak çubuk ve fark alanı (A solda/üstte mavi, B sağda/altta turuncu; ikili kategorik
+   doğrulama: CVD ΔE 27.5, normal 33.3, ikisi de yüzeye ≥ 3:1). Yanında her zaman işaretli sayı ve ad. */
+:root {
+  --heat-1: #574a32; --heat-2: #77633d; --heat-3: #9b7d43; --heat-4: #c09747; --heat-5: #e5b147; --heat-6: #ffcd47;
+  --heat-ink-1: #fbf6ff; --heat-ink-2: #fbf6ff; --heat-ink-3: #1a0a20; --heat-ink-4: #1a0a20; --heat-ink-5: #1a0a20; --heat-ink-6: #1a0a20;
+  --dv-a: #338ced; --dv-b: #e76624;
+}

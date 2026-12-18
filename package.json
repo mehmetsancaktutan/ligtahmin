@@ -1,0 +1,8 @@
+{
+  "name": "super-lig-tahmin",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "test": "node --test tools/test/"
+  }
+}

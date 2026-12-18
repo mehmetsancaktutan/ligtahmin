@@ -1,0 +1,22 @@
+# Supabase CLI ayarı (yalnız bu proje için gerekenler; gerisi varsayılan).
+project_id = "akd-super-lig-tahmin"
+
+# Bildirim fonksiyonu: Supabase'in yerleşik JWT kontrolü yeni anahtarları tanımadığı için kapalı;
+# yetki fonksiyonun içinde (x-cron-token ya da kullanıcı JWT'si + auth.getUser) kontrol edilir.
+[functions.bildirim]
+verify_jwt = false
+
+# Davet fonksiyonu: giriş yapmamış kişi çağırır; yetki davet kodunun kendisidir (fonksiyon içinde denetlenir,
+# kaba kuvvet freni veritabanında).
+[functions.davet]
+verify_jwt = false
+
+# Kimse kendi kendine hesap açamaz: hesaplar yalnız davet koduyla (davet fonksiyonu, service role) açılır.
+# Uygulamak için: supabase config push (fark gösterilir; site_url vb. başka bir ayarı değiştirmeye kalkarsa onaylama,
+# bunun yerine Dashboard > Authentication > Sign In / Providers > "Allow new users to sign up" kapatılır).
+[auth]
+enable_signup = false
+minimum_password_length = 8
+
+[auth.email]
+enable_signup = false
