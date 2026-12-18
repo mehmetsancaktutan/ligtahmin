@@ -74,8 +74,9 @@ export function renderLogin(app) {
       if (!pw.value) { pw.focus(); return; }
       submit.disabled = true;
       submit.textContent = "Giriliyor…";
-      const msg = await app.signIn(login, pw.value);
+      let msg = await app.signIn(login, pw.value);
       if (msg) {
+        if (pick !== "Admin" && /şifre/i.test(msg)) msg += " · İlk kez giriyorsan aşağıdan kodunu gir.";
         state.loginError = msg;
         err.textContent = msg;
         err.hidden = false;
@@ -88,6 +89,10 @@ export function renderLogin(app) {
   h("div", { class: "login-who" },
     pick === "Admin" ? h("span", { class: "login-who-admin" }, "Admin") : [playerBadge(pick, "md"), h("span", null, pick)]),
   user, pw, err, submit,
+  pick === "Admin" ? null : h("button", {
+    type: "button", class: "btn btn-ghost btn-block",
+    onclick: () => go(app, { loginInvite: true, loginPick: null, loginForgot: false }),
+  }, "İlk kez mi giriyorsun? Kodunu gir"),
   h("button", {
     type: "button", class: "login-link", "aria-expanded": state.loginForgot ? "true" : "false",
     onclick: (e) => {
