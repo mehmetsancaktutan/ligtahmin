@@ -3,7 +3,9 @@
 
 :root {
   color-scheme: dark;
-  --font-display: "Barlow Condensed", "Arial Narrow", system-ui, sans-serif;
+  /* 11. tur: Barlow inemezse (çevrimdışı, yavaş ağ) dar yedek: iPhone "Avenir Next Condensed", Android "sans-serif-condensed"
+     (Roboto Condensed); sistem yazısı geniş olduğu için ad ve hücreler taşıyordu. */
+  --font-display: "Barlow Condensed", "Avenir Next Condensed", "Roboto Condensed", sans-serif-condensed, "Arial Narrow", system-ui, sans-serif;
   --font-body: "Barlow", system-ui, -apple-system, "Segoe UI", sans-serif;
 
   --bg: #1a0a20;

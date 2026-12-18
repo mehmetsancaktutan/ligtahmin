@@ -187,6 +187,30 @@ export async function inviteError(err) {
  */
 export function createSupabaseStore({ client, now = () => Date.now(), userAgent = "" }) {
   if (!client) throw new Error("Supabase istemcisi yok.");
+  // 11. tur: telefonun saati yanlışsa kilit ve geri sayım sunucuyla çelişmesin. Sunucu saati (rpc server_now, ms)
+  // yüklemede en çok 5 dakikada bir ölçülür; fark 1 sn'den büyükse bütün saat kullanımları ona göre kayar.
+  // Fonksiyon henüz yoksa (SQL uygulanmadan önce) ya da ağ hatasında fark 0 kalır, site eskisi gibi çalışır.
+  let skew = 0;
+  let skewAt = -Infinity;
+  let skewOff = false;
+  const clockNow = () => now() + skew;
+  async function syncClock() {
+    if (skewOff || now() - skewAt < 5 * 60 * 1000) return;
+    skewAt = now();
+    try {
+      const t0 = now();
+      const res = await client.rpc("server_now");
+      const t1 = now();
+      if (res?.error) { if (missingFn(res.error)) skewOff = true; else skewAt = -Infinity; return; }
+      const srv = Number(res?.data);
+      if (!Number.isFinite(srv) || srv <= 0 || t1 - t0 > 10000) { skewAt = -Infinity; return; }
+      const off = srv - (t0 + t1) / 2;
+      skew = Math.abs(off) > 1000 ? Math.round(off) : 0;
+    } catch {
+      skewAt = -Infinity;   // ağ: bir sonraki yüklemede yeniden
+    }
+  }
+
   let model = null;
   let players = null;        // [{id, name, login, team}]
   let sess = undefined;      // undefined: bilinmiyor · null: oturum yok · {...}
@@ -279,6 +303,7 @@ export function createSupabaseStore({ client, now = () => Date.now(), userAgent 
     persistent: true,
 
     async load() {
+      const clockSync = syncClock();   // fırlatmaz
       const [list, weeks, fixtures, results, predictions, jokers, settings, seasonPicks, seasonAnswers, goals] = await Promise.all([
         loadPlayers(),
         selectWeeks(),
@@ -291,6 +316,7 @@ export function createSupabaseStore({ client, now = () => Date.now(), userAgent 
         selectOptional("season_answers", "season, question, teams", ["season", "question"]),
         selectOptional("goals", "week, idx, minute, team_side, player, assist, kind", ["week", "idx", "id"]),
       ]);
+      await clockSync;
       model = buildModel({ players: list, weeks, fixtures, results, predictions, jokers, settings, seasonPicks, seasonAnswers, goals }).model;
       return cloneFull(model);
     },
@@ -303,7 +329,7 @@ export function createSupabaseStore({ client, now = () => Date.now(), userAgent 
       const list = normalizeChanges(changes);
       if (!list.length) return 0;
       const m = await currentModel();
-      const locked = list.filter(([idx]) => isLocked(m, week, idx, now())).map(([idx]) => idx);
+      const locked = list.filter(([idx]) => isLocked(m, week, idx, clockNow())).map(([idx]) => idx);
       if (locked.length) throw new StoreError("LOCKED", "Kilitli maçın tahmini değiştirilemez.", { week, idx: locked });
       const rows = list.filter(([, e]) => e).map(([idx, e]) => ({ player_id: s.playerId, week, idx, home: e.home, away: e.away }));
       const dels = list.filter(([, e]) => !e).map(([idx]) => idx);
@@ -356,7 +382,7 @@ export function createSupabaseStore({ client, now = () => Date.now(), userAgent 
       if (player !== s.player) throw new StoreError("FORBIDDEN", "Yalnız kendi jokerini seçebilirsin.");
       const m = await currentModel();
       const next = cloneFull(m);
-      if (!applyJoker(next, player, week, idx, now())) return false;   // doğrulama + kilit; değişiklik yoksa istek yok
+      if (!applyJoker(next, player, week, idx, clockNow())) return false;   // doğrulama + kilit; değişiklik yoksa istek yok
       try {
         if (idx === null) {
           await run(client.from("jokers").delete().eq("player_id", s.playerId).eq("week", week), "Joker kaldırılamadı.");
@@ -382,17 +408,17 @@ export function createSupabaseStore({ client, now = () => Date.now(), userAgent 
     },
 
     // ---------- 5. tur: saat, sezon tahmini, ayarlar, sonuç güveni ----------
-    now() { return now(); },
+    now() { return clockNow(); },
     /** Sezon tahmini (kendi; kilitten önce). teams null = sil. Asıl sınır RLS (season_lock_at) + takım tetiği. */
     async saveSeasonPick(player, question, teams) {
       const s = await requireSession();
       if (!s.player || s.playerId === null) throw new StoreError("FORBIDDEN", "Bu hesap bir oyuncuya bağlı değil.");
       if (player !== s.player) throw new StoreError("FORBIDDEN", "Yalnız kendi tahminini yazabilirsin.");
       const m = await currentModel();
-      const problem = seasonPickProblem(m, player, question, teams, now());
+      const problem = seasonPickProblem(m, player, question, teams, clockNow());
       if (problem) throw seasonError(problem, { question });
       const next = cloneFull(m);
-      if (!applySeasonPick(next, player, question, teams, now())) return false;
+      if (!applySeasonPick(next, player, question, teams, clockNow())) return false;
       try {
         if (teams === null) {
           await run(client.from("season_picks").delete().eq("season", SEASON).eq("player_id", s.playerId).eq("question", question),
@@ -428,7 +454,7 @@ export function createSupabaseStore({ client, now = () => Date.now(), userAgent 
       const s = await requireSession();
       if (!s.isAdmin) throw new StoreError("FORBIDDEN", "Yalnız admin değiştirir.");
       const m = await currentModel();
-      const problem = settingProblem(m, key, value, now());
+      const problem = settingProblem(m, key, value, clockNow());
       if (problem) throw new StoreError("INVALID", problem, { key });
       const v = key === "season_lock_at" ? normalizeIso(value) : value;
       await run(client.rpc("admin_set_setting", { p_key: key, p_value: v }), "Ayar kaydedilemedi.");
@@ -477,7 +503,7 @@ export function createSupabaseStore({ client, now = () => Date.now(), userAgent 
     async setReaction(target, week, idx, emoji) {
       const s = await requireSession();
       if (!s.player || s.playerId === null) throw new StoreError("FORBIDDEN", "Bu hesap bir oyuncuya bağlı değil.");
-      const problem = reactionProblem(await currentModel(), s.player, target, week, idx, emoji, now());
+      const problem = reactionProblem(await currentModel(), s.player, target, week, idx, emoji, clockNow());
       if (problem) throw reactionError(problem, { week, idx });
       const tid = await idOf(target);
       if (tid === null) throw reactionError("INVALID");

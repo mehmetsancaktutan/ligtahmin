@@ -2,24 +2,43 @@
 // Yalnız aynı kökenli GET istekleri önbelleğe girer (önce ağ, olmazsa önbellek). Supabase ve diğer
 // kökenler (veri, giriş, supabase-js) hiç önbelleklenmez. Sürüm değişince eski önbellek silinir.
 
-const VERSION = "tahmin-v10-2";   // 10. tur ek: Supabase projesi bağlandı (config.js), demoda saatten sonraki maç "Bitti" yazmaz. v10-1: derbiye joker konmaz (derbi ×2, joker yalnız derbi olmayan maça ×2; çarpan en çok 2). Önceki: v9-2 (8–9. tur: tek tarz Gece, Puan > Haftalar, iki katlı puan satırı, çok yönlü Karşılaştır)
+const VERSION = "tahmin-v11-1";   // 11. tur genel kontrol: bütün modüller ilk kurulumda önbelleğe (ilk çevrimdışı açılış), bildirim rozeti, sunucu saati. Önceki: v10-2 (Supabase bağlandı, derbiye joker yok)
+// Uygulamanın açılması için gereken her dosya (sayfa, stil, BÜTÜN modüller, ikonlar). Kurulumda hepsi birden önbelleğe girer;
+// biri bile inmezse kurulum başarısız olur ve eski sürüm (tam önbelleğiyle) çalışmaya devam eder, tarayıcı sonra yeniden dener.
+// Modül eklenince/silinince bu liste de değişmeli: tools/test/static.test.js js/ ve css/ altındaki dosyalarla karşılaştırır.
 const SHELL = [
   "./",
   "./index.html",
   "./manifest.webmanifest",
   "./css/themes.css",
   "./css/app.css",
-  "./js/app.js",
-  "./icons/icon-192.png",
+  "./js/app.js", "./js/config.js", "./js/data-history.js", "./js/data-teams.js", "./js/data.js", "./js/demo-real.js",
+  "./js/demo-seed.js", "./js/league.js", "./js/legacy.js", "./js/lock.js", "./js/push.js", "./js/scoring.js",
+  "./js/stats-core.js", "./js/stats-extra.js", "./js/stats-history.js", "./js/stats-season.js", "./js/stats.js",
+  "./js/store-demo.js", "./js/store-supabase.js", "./js/store.js", "./js/util.js",
+  "./js/ui/admin.js", "./js/ui/dom.js", "./js/ui/h2h.js", "./js/ui/history.js", "./js/ui/lig.js", "./js/ui/live.js",
+  "./js/ui/login.js", "./js/ui/moments.js", "./js/ui/predict.js", "./js/ui/season.js", "./js/ui/settings.js",
+  "./js/ui/share.js", "./js/ui/standings.js", "./js/ui/stats.js", "./js/ui/viz.js",
+  "./icons/favicon-64.png", "./icons/icon-192.png", "./icons/icon-512.png", "./icons/icon-maskable-512.png",
+  "./icons/apple-touch-icon.png", "./icons/badge-96.png",
 ];
+// Takım logoları (~2 MB): kurulumu bekletmez, inemeyen atlanır (logo yoksa kartta kısaltma görünür).
+const LOGOS = [
+  "./Erzurumsporfk.png", "./alanyaspor1.png", "./corumfk.png", "./exbesiktas51.png", "./exgalatasaray.png", "./eyupspor.png",
+  "./fenerbahce.png", "./gaziantepfk.png", "./genclerbirligi.png", "./goztepe1.png", "./istanbulbasaksehir.png",
+  "./kasimpasa.png", "./kocaelispor11.png", "./konyaspor2.png", "./rize.png", "./samsunspor.png", "./tff02.png", "./ts.png",
+];
+// cache: "reload": GitHub Pages'in 10 dakikalık HTTP önbelleğinden eski bir modül yeni önbelleğe karışmasın.
+const fresh = (u) => new Request(u, { cache: "reload" });
 
 self.addEventListener("install", (event) => {
-  event.waitUntil(
-    caches.open(VERSION)
-      .then((c) => c.addAll(SHELL))
-      .catch(() => { /* çevrimdışı kurulum: önbellek sonra dolar */ })
-      .then(() => self.skipWaiting()),
-  );
+  event.waitUntil((async () => {
+    const c = await caches.open(VERSION);
+    await c.addAll(SHELL.map(fresh));
+    self.skipWaiting();
+    // logolar arka planda (kurulumu bekletmez)
+    Promise.allSettled(LOGOS.map((u) => c.add(fresh(u)))).catch(() => {});
+  })());
 });
 
 self.addEventListener("activate", (event) => {
@@ -71,7 +90,7 @@ self.addEventListener("push", (event) => {
     tag: str(data.tag, 64) || undefined,
     data: { url: str(data.url, 300) || "./" },
     icon: "./icons/icon-192.png",
-    badge: "./icons/icon-192.png",
+    badge: "./icons/badge-96.png",   // Android rozeti yalnız saydamlığı kullanır: tek renk, saydam zemin
   };
   event.waitUntil(self.registration.showNotification(title, options));
 });

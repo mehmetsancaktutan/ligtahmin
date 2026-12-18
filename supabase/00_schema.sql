@@ -260,6 +260,15 @@ revoke all on function public.week_close_at(smallint), public.week_closed(smalli
   from public, anon, authenticated;
 grant execute on function public.week_close_at(smallint), public.week_closed(smallint), public.match_locked(smallint, smallint)
   to authenticated;
+
+-- 11. tur: sunucu saati (epoch milisaniye). Site, telefon saati yanlışsa kilit ve geri sayımı buna göre kaydırır
+-- (js/store-supabase.js syncClock). Yalnız giriş yapmış hesap çağırır; veri okumaz.
+create or replace function public.server_now() returns double precision
+language sql volatile set search_path = '' as $$
+  select extract(epoch from clock_timestamp()) * 1000;
+$$;
+revoke all on function public.server_now() from public, anon, authenticated;
+grant execute on function public.server_now() to authenticated;
 -- ======== KİLİT SONU ========
 
 create or replace function private.results_keep_lock() returns trigger

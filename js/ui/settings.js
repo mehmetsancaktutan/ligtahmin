@@ -200,6 +200,9 @@ export function openInstall(app) {
   if (info.standalone) {
     body.append(h("p", { class: "push-status" }, "Uygulama olarak açık ✓"));
   } else if (info.ios) {
+    // uygulama içi tarayıcıda (Instagram, WhatsApp…) "Ana Ekrana Ekle" yok: önce Safari'de açılmalı (11. tur)
+    body.append(h("p", { class: "fine" }, "Instagram ya da WhatsApp içinde açtıysan önce ", h("b", null, "⋯"), " menüsünden ",
+      h("b", null, "Safari'de aç"), "."));
     body.append(h("ol", { class: "steps" },
       h("li", null, h("span", { class: "step-ico" }, icon("share", 22)), h("span", null, "Safari'de ", h("b", null, "Paylaş"), " düğmesine dokun (görünmüyorsa ", h("b", null, "⋯"), " menüsünde)")),
       h("li", null, h("span", { class: "step-ico" }, icon("plus", 22)), h("span", null, h("b", null, "Ana Ekrana Ekle"), "'yi seç")),

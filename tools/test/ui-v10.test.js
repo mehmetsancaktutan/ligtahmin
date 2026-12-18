@@ -55,8 +55,9 @@ test("SQL: derbiye joker yazılamaz (politika + tetik), görünümler derbide jo
   assert.match(logic, /const jokerOpen = open\.some\(\(f\) => !isDerby\(f\.home, f\.away\)\);/);
 });
 
-test("sw.js sürümü 10. tur için artırıldı", () => {
+test("sw.js sürümü 10. tur için artırıldı (sonraki turlarda daha da artar)", () => {
   const sw = read("sw.js");
   assert.doesNotMatch(sw, /const VERSION = "tahmin-v9-2"/);
-  assert.match(sw, /const VERSION = "tahmin-v10-2"/);
+  const m = sw.match(/const VERSION = "tahmin-v(\d+)-(\d+)"/);
+  assert.ok(m && (Number(m[1]) > 10 || (Number(m[1]) === 10 && Number(m[2]) >= 2)), "sürüm en az v10-2");
 });

@@ -15,7 +15,7 @@ import { fromLegacy } from "./legacy.js";
 import {
   pickMode, SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, SUPABASE_JS_URL,
 } from "./config.js";
-import { registerServiceWorker, listenInstallPrompt, currentSubscription, setBadge, platformInfo } from "./push.js";
+import { registerServiceWorker, updateServiceWorker, listenInstallPrompt, currentSubscription, setBadge, platformInfo } from "./push.js";
 import { h, clear, playerBadge, teamColors, modal, closeModal, toast, icon, ballMark, settleHistory } from "./ui/dom.js";
 import { renderPredict } from "./ui/predict.js";
 import { renderStandings } from "./ui/standings.js";
@@ -25,7 +25,7 @@ import { renderLogin } from "./ui/login.js";
 import { openMenu } from "./ui/settings.js";
 import { onModel, resetFor, sinceBand } from "./ui/live.js";
 import { reducedMotion } from "./ui/viz.js";
-import { formatIstanbul } from "./util.js";
+import { formatIstanbul, withTimeout } from "./util.js";
 
 const ME_KEY = "akd-me";
 /** 8. tur: tek tarz (Gece). Eski tarz tercihi okunmaz, açılışta silinir. */
@@ -98,7 +98,9 @@ const clock = () => {
 const isAdmin = () => (state.mode === "supabase" && state.store === liveStore ? !!state.session?.isAdmin : state.me === ADMIN);
 const readOnly = () => state.store.readOnly;
 const now = () => state.nowTs;
-const online = () => state.netOk && (state.mode !== "supabase" || state.liveOk);
+// Realtime kanalı (websocket) kopukken HTTP çalışır ve kayıt yapılabilir: "çevrimdışı" yalnız ağ yokken (11. tur).
+// Kanal geri gelince kaçırılanlar yeniden okunur (startLive), uygulamaya dönünce de okunur (visibilitychange).
+const online = () => state.netOk;
 
 function savedEntry(kind, player, week, idx) {
   const e = kind === "pred" ? state.model.predictions[player]?.[week]?.[idx] : state.model.results[week]?.[idx];
@@ -273,22 +275,44 @@ async function save() {
   try {
     if (d.kind === "pred") await state.store.savePredictions(d.player, d.week, changes);
     else await state.store.saveResults(d.week, changes);
-    state.model = await state.store.load();
-    for (const idx of Object.keys(changes)) d.values.delete(Number(idx));
+    // yazma oldu; yeniden okuma ayrı: okuma ağdan düşerse "Kaydedilemedi" denmez (11. tur)
+    let fresh = true;
+    try { state.model = await state.store.load(); } catch { fresh = false; }
+    if (!fresh && d.kind === "pred") {
+      // kaydedilen tahminleri eldeki modele yaz (ekran eski değeri göstermesin); tam veri az sonra yeniden okunur
+      const byWeek = (state.model.predictions[d.player] ??= {});
+      const cur = (byWeek[d.week] ??= {});
+      for (const [idx, e] of Object.entries(changes)) { if (e) cur[idx] = { ...e }; else delete cur[idx]; }
+    }
+    if (!fresh) scheduleReload(1500);
+    // sonuç (admin) yeniden okunamadıysa taslak kalır; yeniden okuma gelince kaydedilenler taslaktan düşer
+    if (fresh || d.kind === "pred") for (const idx of Object.keys(changes)) d.values.delete(Number(idx));
     if (draft === d) persistDraft();
     state.justSaved = true;
     setTimeout(() => { state.justSaved = false; updateSaveBar(); }, 1800);
     render();
     if (pending().half.length) toast(`Kaydedildi ✓ · ${count} ${d.kind === "res" ? "skor" : "tahmin"}`);
+    if (swReloadPending) setTimeout(reloadForNewVersion, 1500);   // bekleyen yeni sürüm: kayıttan sonra yenile
     return true;
   } catch (err) {
     if (err instanceof StoreError && err.code === "LOCKED") {
       state.nowTs = clock();
-      try { state.model = await state.store.load(); } catch { /* eski model kalır */ }
-      for (const idx of err.detail?.idx || []) {
-        if (isLocked(state.model, d.week, idx, state.nowTs)) d.values.delete(idx);
+      let reloaded = true;
+      try { state.model = await state.store.load(); } catch { reloaded = false; /* eski model kalır */ }
+      state.nowTs = clock();   // sunucu saati farkı yüklemede ölçülür
+      const idxs = err.detail?.idx || [];
+      // yalnız taze modelle: eski modelde açık görünen maç için taslak silinmesin
+      const serverOnly = reloaded && idxs.length > 0 && idxs.every((idx) => !isLocked(state.model, d.week, idx, state.nowTs));
+      for (const idx of idxs) {
+        // sunucu reddetti ama bu cihazın saatine göre maç açık (telefon saati geride): yine de taslaktan at, döngü olmasın
+        if (serverOnly || isLocked(state.model, d.week, idx, state.nowTs)) d.values.delete(idx);
       }
       if (draft === d) persistDraft();
+      if (serverOnly) {
+        toast("Sunucuya göre tahminler kapandı; kaydedilmedi. Telefonunun saatini kontrol et.", "error");
+        render();
+        return false;
+      }
       toast(pending().count
         ? "Maç başladı: kilitli maçlar kaydedilmedi. Diğerlerini tekrar kaydet."
         : "Maç başladı: kilitli maçlar kaydedilmedi.", "error");
@@ -480,7 +504,7 @@ function openMePicker(first = false) {
 // ---------- Supabase: oturum ----------
 async function signIn(login, password) {
   try {
-    const sess = await state.store.signIn(login, password);
+    const sess = await withTimeout(state.store.signIn(login, password), 15000);
     if (!sess) return "Giriş yapılamadı.";
     state.loginPick = null;
     state.loginError = null;
@@ -817,6 +841,8 @@ async function resetDemo() {
 }
 
 // ---------- Çizim ----------
+let jokerBusy = false;
+let jokerAt = 0;
 const app = {
   state, isAdmin, readOnly, now,
   mode: () => state.mode,
@@ -840,6 +866,9 @@ const app = {
   /** Joker: haftada tek; aynı maça dokununca kalkar. Kural ve kilit depoda (lock.js jokerProblem). */
   async setJoker(week, idx) {
     if (!isPlayer(state.me) || readOnly()) return;
+    // çift dokunuş: ilki jokeri koyar, ikincisi yeniden çizilen düğmeye denk gelip kaldırmasın (11. tur)
+    if (jokerBusy || Date.now() - jokerAt < 450) return;
+    jokerBusy = true;
     try {
       await state.store.setJoker(state.me, week, idx);
       state.model = await state.store.load();
@@ -851,6 +880,9 @@ const app = {
         render();
       }
       toast(err?.message || "Joker kaydedilemedi.", "error");
+    } finally {
+      jokerBusy = false;
+      jokerAt = Date.now();
     }
   },
   /** Haftanın tepkilerini bir kez okur (kilitli maçlar); gelince yeniden çizer. */
@@ -1068,6 +1100,9 @@ function tick() {
     state.reactions = {};   // yeni kilitlenen maçın tepkileri de okunsun
     render();
     updateAppBadge();
+    // Supabase: başkalarının tahminleri kilitten sonra okunabilir (RLS sunucu saatine bağlı); 2 sn sonra yeniden oku,
+    // yoksa sunucunun 5 dakikalık işini bekleyene kadar herkes "Tahmin yok" görünür (11. tur)
+    scheduleReload(2000);
     return;
   }
   for (const el of document.querySelectorAll("[data-countdown]")) {
@@ -1076,6 +1111,38 @@ function tick() {
     // geri sayım çipinin aciliyet rengi (son 2 saat / son 30 dakika; ui/predict.js weekHeader)
     if (typeof el.countdownState === "function") el.countdownState(state.nowTs);
   }
+}
+
+// ---------- Yeni sürüm (service worker) ----------
+// Yeni sw etkinleşince (skipWaiting + clients.claim) sayfa hâlâ eski JS'i çalıştırır: yeniden yükle. İlk ziyarette
+// (önceden denetleyen sw yokken) yükleme yok. Kaydedilmemiş taslak, açık pencere ya da skor kutusunda odak varken
+// yükleme yok; uygulama arka plandan dönünce ya da kayıttan sonra yeniden denenir (taslak zaten localStorage'da).
+let swReloadPending = false;
+function watchNewVersion() {
+  const sw = globalThis.navigator?.serviceWorker;
+  if (!sw) return;
+  let hadController = !!sw.controller;
+  const loadedAt = Date.now();
+  sw.addEventListener("controllerchange", () => {
+    if (!hadController) { hadController = true; return; }
+    // açılıştan hemen sonra: sayfa zaten yeni dosyalarla açıldı (eski sw de önce ağdan alır), yenilemeye gerek yok
+    if (Date.now() - loadedAt < 60000) return;
+    swReloadPending = true;
+    reloadForNewVersion();
+  });
+}
+let swReloading = false;
+function reloadForNewVersion() {
+  if (swReloading) return;
+  const tag = document.activeElement?.tagName;
+  const busy = isDirty() || state.needLogin || document.querySelector(".modal-backdrop")
+    || tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA" || saveBusy;
+  if (busy) {
+    toast("Yeni sürüm hazır; kaydettikten sonra sayfa yenilenecek.");
+    return;
+  }
+  swReloading = true;
+  location.reload();
 }
 
 // ---------- Açılış ----------
@@ -1129,6 +1196,7 @@ async function start() {
 }
 
 function init() {
+  globalThis.__akdBoot = true;   // index.html açılış bekçisi: uygulama açıldı
   applyTheme();
   state.mode = pickMode({ search: location.search });
   window.addEventListener("beforeunload", (e) => {
@@ -1138,7 +1206,11 @@ function init() {
     if (document.hidden) return;
     tick();
     scheduleReload(50);   // arka plandayken kaçırılan değişiklikler
+    // ana ekran uygulaması yeniden yüklenmeden devam eder: yeni sürüm var mı bak (11. tur)
+    updateServiceWorker();
+    if (swReloadPending) reloadForNewVersion();
   });
+  watchNewVersion();
   window.addEventListener("online", () => { state.netOk = true; renderStatusChip(); scheduleReload(50); });
   window.addEventListener("offline", () => { state.netOk = false; renderStatusChip(); });
   setInterval(tick, 20000);

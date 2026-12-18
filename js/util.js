@@ -98,3 +98,12 @@ export function seededRandom(seed) {
 
 /** Türkçe isim sıralaması. */
 export const compareNames = (a, b) => a.localeCompare(b, "tr");
+
+/** Asılı kalan isteğe süre sınırı (zayıf mobil bağlantı): süre dolunca code="TIMEOUT" hatasıyla reddeder. */
+export function withTimeout(promise, ms, message = "Bağlantı yavaş; tekrar dene.") {
+  let timer;
+  const limit = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(Object.assign(new Error(message), { code: "TIMEOUT" })), ms);
+  });
+  return Promise.race([promise, limit]).finally(() => clearTimeout(timer));
+}

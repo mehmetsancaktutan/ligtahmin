@@ -8,6 +8,7 @@ import { PLAYERS } from "../data.js";
 import { PLAYER_LOGIN, ADMIN_LOGIN } from "../config.js";
 import { normalizeInviteCode, passwordProblem } from "../store.js";
 import { h, teamColors, playerBadge } from "./dom.js";
+import { withTimeout } from "../util.js";
 
 const NAME_BY_LOGIN = Object.fromEntries(Object.entries(PLAYER_LOGIN).map(([name, login]) => [login, name]));
 
@@ -148,7 +149,8 @@ function renderInvite(app) {
       submit.textContent = "Bekle…";
       let login;
       try {
-        ({ login } = await state.store.claimInvite(c, pw1.value));
+        ({ login } = await withTimeout(state.store.claimInvite(c, pw1.value), 20000,
+          "Bağlantı yavaş. Kod kullanıldıysa yeni şifrenle girebilirsin; değilse tekrar dene."));
       } catch (ex) {
         submit.disabled = false;
         submit.textContent = "Katıl";

@@ -56,7 +56,7 @@ button:disabled { cursor: default; }
 .btn:active:not(:disabled) { transform: scale(.97); }
 .btn:disabled { opacity: .45; }
 .btn-primary { background: var(--accent); color: var(--on-accent); border-color: transparent; }
-.btn-danger { background: transparent; color: var(--danger); border-color: color-mix(in srgb, var(--danger) 55%, transparent); }
+.btn-danger { background: transparent; color: var(--danger); border-color: rgba(224, 85, 79, 0.55); }
 .btn-ghost { background: transparent; }
 .btn-small { min-height: 44px; padding: 0 12px; font-size: 14px; }
 label.btn { cursor: pointer; }
@@ -88,8 +88,8 @@ body::before { content: ""; position: fixed; left: 0; right: 0; top: 0; height: 
 .ball-seam { fill: none; stroke: var(--ball-ink); stroke-width: 1.4; stroke-linecap: round; }
 .me-btn {
   display: inline-flex; align-items: center; gap: 7px; min-height: 44px; padding: 0 12px 0 14px;
-  border-radius: 999px; border: 1px solid color-mix(in srgb, var(--header-ink) 28%, transparent);
-  background: color-mix(in srgb, var(--header-ink) 8%, transparent); color: var(--header-ink);
+  border-radius: 999px; border: 1px solid rgba(251, 246, 255, 0.28);
+  background: rgba(251, 246, 255, 0.08); color: var(--header-ink);
   font-weight: 600; max-width: 55%;
 }
 .me-btn .ico { opacity: .85; }
@@ -118,7 +118,7 @@ body::before { content: ""; position: fixed; left: 0; right: 0; top: 0; height: 
 /* dış katman ince kenar (koyu formalar koyu zeminde kaybolmasın), içte desen */
 .pbadge {
   position: relative; display: inline-block; flex: 0 0 auto; width: 18px; height: 18px;
-  background: color-mix(in srgb, var(--text) 40%, transparent);
+  background: rgba(251, 246, 255, 0.4);
   clip-path: polygon(31% 4%, 50% 16%, 69% 4%, 100% 20%, 90% 45%, 78% 40%, 78% 100%, 22% 100%, 22% 40%, 10% 45%, 0 20%);
 }
 .pbadge::before {
@@ -170,7 +170,7 @@ body::before { content: ""; position: fixed; left: 0; right: 0; top: 0; height: 
 /* kapanış geri sayımı: nötr; son 2 saatte sarı çerçeve (is-soon), son 30 dakikada dolu (is-urgent) — renk aciliyeti söyler */
 .chip-open { font-size: 15px; font-weight: 700; }
 .chip-open .chip-dot { color: var(--muted); }
-.chip-open.is-soon { background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 70%, transparent); }
+.chip-open.is-soon { background: var(--accent-soft); border-color: rgba(240, 195, 65, 0.7); }
 .chip-open.is-soon .chip-dot { color: var(--accent); }
 .chip-open.is-urgent { background: var(--accent); color: var(--on-accent); border-color: transparent; }
 .chip-open.is-urgent .chip-dot { color: currentColor; animation: pulse 1.6s ease-in-out infinite; }
@@ -201,7 +201,7 @@ body::before { content: ""; position: fixed; left: 0; right: 0; top: 0; height: 
   padding: 10px 12px; box-shadow: var(--shadow);
   transition: box-shadow .2s ease, border-color .2s ease;
 }
-.match.is-dirty { border-color: color-mix(in srgb, var(--accent) 70%, transparent); }
+.match.is-dirty { border-color: rgba(240, 195, 65, 0.7); }
 .match-sum { display: block; list-style: none; cursor: pointer; border-radius: var(--radius-sm); }
 .match-sum::-webkit-details-marker { display: none; }
 .match-sum:focus-visible { outline-offset: 4px; }
@@ -253,7 +253,7 @@ body::before { content: ""; position: fixed; left: 0; right: 0; top: 0; height: 
   width: 44px; height: 44px; border: 1px solid var(--board-line); border-radius: var(--radius-sm);
   text-align: center; background: var(--board-bg); color: var(--board-ink); text-shadow: var(--board-glow);
   font-family: var(--font-display); font-weight: 800; font-size: 28px; line-height: 1; padding: 0;
-  font-variant-numeric: tabular-nums; caret-color: var(--accent); appearance: none;
+  font-variant-numeric: tabular-nums; caret-color: var(--accent); -webkit-appearance: none; appearance: none;
 }
 .sc-num::placeholder { color: var(--board-ink); opacity: .75; text-shadow: none; }
 .sc-num:focus { outline: none; box-shadow: 0 0 0 2px var(--accent); }
@@ -318,6 +318,7 @@ body::before { content: ""; position: fixed; left: 0; right: 0; top: 0; height: 
 .input {
   min-height: 44px; padding: 0 12px; border-radius: var(--radius-sm); border: 1px solid var(--line-strong);
   background: var(--surface-2); color: var(--text); flex: 1 1 200px; min-width: 0;
+  font-size: 16px;   /* 16 px altı alanda iOS Safari odaklanınca sayfayı büyütür (11. tur) */
 }
 /* yönetici uyarısı: düz zemin, açık yazı (kırmızı üstüne kırmızı yok), solda işaret */
 .admin-banner {
@@ -390,7 +391,7 @@ button.trow:hover { background: var(--surface-2); }
 .chart { width: 100%; height: auto; display: block; }
 .chart-grid { stroke: var(--line); stroke-width: 1; }
 .chart-bar { fill: var(--accent); }
-.chart-bar.is-partial { fill: color-mix(in srgb, var(--accent) 55%, transparent); }
+.chart-bar.is-partial { fill: rgba(240, 195, 65, 0.55); }
 .chart-empty { fill: var(--line-strong); }
 .chart-label { fill: var(--muted); font-size: 10px; font-family: var(--font-body); }
 .chart-sum { margin: 4px 0 0; font-size: 13.5px; color: var(--muted); text-align: center; }
@@ -402,7 +403,7 @@ button.trow:hover { background: var(--surface-2); }
 .select {
   flex: 1 1 auto; min-width: 0; min-height: 44px; padding: 0 28px 0 12px; border-radius: var(--radius-sm);
   border: 1px solid var(--line-strong); background: var(--surface-2); color: var(--text);
-  font-family: var(--font-display); font-weight: 700; font-size: 17px; appearance: none;
+  font-family: var(--font-display); font-weight: 700; font-size: 17px; -webkit-appearance: none; appearance: none;
   background-image: linear-gradient(45deg, transparent 50%, var(--text) 50%), linear-gradient(135deg, var(--text) 50%, transparent 50%);
   background-position: calc(100% - 16px) 50%, calc(100% - 11px) 50%; background-size: 5px 5px; background-repeat: no-repeat;
 }
@@ -454,9 +455,13 @@ button.trow:hover { background: var(--surface-2); }
   padding: calc(12px + env(safe-area-inset-top)) 12px calc(12px + env(safe-area-inset-bottom)); animation: fade .18s ease both;
 }
 .modal {
-  width: 100%; max-width: 420px; max-height: calc(100dvh - 24px - env(safe-area-inset-top) - env(safe-area-inset-bottom)); overflow: auto;
+  width: 100%; max-width: 420px; max-height: calc(100vh - 24px - env(safe-area-inset-top) - env(safe-area-inset-bottom)); overflow: auto;
   background: var(--surface); color: var(--text); border: 1px solid var(--line-strong); border-radius: calc(var(--radius) + 4px);
   padding: 14px 16px 16px; box-shadow: 0 20px 50px rgba(0, 0, 0, .4); animation: rise .24s ease both;
+}
+/* 11. tur: env() içeren satır eski Safari'de ayrıştırmada düşmez, hesapta geçersiz olur (max-height: none); dvh yalnız destek varsa */
+@supports (height: 100dvh) {
+  .modal { max-height: calc(100dvh - 24px - env(safe-area-inset-top) - env(safe-area-inset-bottom)); }
 }
 .modal-wide { max-width: 560px; }
 .modal-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: -14px -16px 10px; padding: 14px 16px 6px; position: sticky; top: -14px; z-index: 3; background: var(--surface); }
@@ -481,8 +486,8 @@ button.trow:hover { background: var(--surface-2); }
 .me-card.is-active { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
 .me-card-band { position: absolute; left: 0; top: 0; bottom: 0; width: 40px; background: linear-gradient(135deg, var(--c1) 0 50%, var(--c2) 50% 100%); box-shadow: inset -1px 0 0 var(--line-strong); }
 .me-card-name { font-family: var(--font-display); font-weight: 800; font-size: 22px; letter-spacing: .01em; }
-.me-admin { width: 100%; margin-top: 8px; min-height: 48px; border-radius: var(--radius-sm); border: 1px dashed color-mix(in srgb, var(--danger) 60%, transparent); background: transparent; color: var(--danger); font-family: var(--font-display); font-weight: 700; font-size: 17px; }
-.me-admin.is-active { background: color-mix(in srgb, var(--danger) 12%, transparent); }
+.me-admin { width: 100%; margin-top: 8px; min-height: 48px; border-radius: var(--radius-sm); border: 1px dashed rgba(224, 85, 79, 0.6); background: transparent; color: var(--danger); font-family: var(--font-display); font-weight: 700; font-size: 17px; }
+.me-admin.is-active { background: rgba(224, 85, 79, 0.12); }
 
 .toast {
   position: fixed; left: 50%; top: calc(12px + env(safe-area-inset-top)); z-index: 50; transform: translate(-50%, calc(-140% - env(safe-area-inset-top))); max-width: calc(100% - 24px);
@@ -518,6 +523,7 @@ button.trow:hover { background: var(--surface-2); }
   .brand-text { display: none; }
 }
 
+
 /* =====================================================================
    Gece ayrıntıları (8. tur: tek tarz)
    ===================================================================== */
@@ -545,8 +551,8 @@ html[data-theme="gece"] .form-box.is-best { color: #1a0a20; }
 .net-off {
   display: inline-flex; align-items: center; gap: 5px; margin-left: 4px; padding: 2px 8px; border-radius: 999px;
   font-family: var(--font-body); font-size: 12px; font-weight: 700; letter-spacing: .04em; text-transform: none;
-  background: color-mix(in srgb, var(--danger) 18%, transparent); color: var(--header-ink);
-  border: 1px solid color-mix(in srgb, var(--danger) 60%, transparent);
+  background: rgba(224, 85, 79, 0.18); color: var(--header-ink);
+  border: 1px solid rgba(224, 85, 79, 0.6);
 }
 .net-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--danger); }
 
@@ -557,10 +563,10 @@ html[data-theme="gece"] .form-box.is-best { color: #1a0a20; }
   background: var(--surface-2); color: var(--text); border: 1px solid var(--line-strong);
 }
 .tag-done { color: var(--muted); border-color: var(--line); }
-.tag-live { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 55%, transparent); background: var(--accent-soft); }
-.tag-warn { color: var(--outcome); border-color: color-mix(in srgb, var(--outcome) 60%, transparent); }
-.tag-src-api { color: var(--exact); border-color: color-mix(in srgb, var(--exact) 50%, transparent); }
-.tag-src-admin { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 50%, transparent); }
+.tag-live { color: var(--accent); border-color: rgba(240, 195, 65, 0.55); background: var(--accent-soft); }
+.tag-warn { color: var(--outcome); border-color: rgba(243, 160, 58, 0.6); }
+.tag-src-api { color: var(--exact); border-color: rgba(63, 191, 134, 0.5); }
+.tag-src-admin { color: var(--accent); border-color: rgba(240, 195, 65, 0.5); }
 .tag-src-legacy { color: var(--muted); border-style: dashed; }
 
 /* "Ben" menüsü */
@@ -598,7 +604,7 @@ html[data-theme="gece"] .form-box.is-best { color: #1a0a20; }
 .step-ico-app img { width: 100%; height: 100%; border-radius: 9px; }
 
 /* giriş */
-.view-login { min-height: calc(100dvh - 140px); display: flex; flex-direction: column; justify-content: center; max-width: 420px; margin: 0 auto; }
+.view-login { min-height: calc(100vh - 140px); min-height: calc(100dvh - 140px); display: flex; flex-direction: column; justify-content: center; max-width: 420px; margin: 0 auto; }
 .login-head { text-align: center; margin-bottom: 18px; }
 .page-title { font-family: var(--font-display); font-weight: 800; font-size: 36px; line-height: 1; margin: 10px 0 8px; text-transform: uppercase; letter-spacing: .01em; }
 .login-mark {
@@ -646,7 +652,7 @@ html[data-theme="gece"] .form-box.is-best { color: #1a0a20; }
 
 /* rozetler: yalnız kazanılanlar kart; kazanılmayanlar tek satır */
 .badges { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-.badge { display: flex; align-items: center; gap: 10px; min-height: 60px; padding: 8px 10px; border-radius: var(--radius-sm); background: var(--accent-soft); border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent); min-width: 0; }
+.badge { display: flex; align-items: center; gap: 10px; min-height: 60px; padding: 8px 10px; border-radius: var(--radius-sm); background: var(--accent-soft); border: 1px solid rgba(240, 195, 65, 0.45); min-width: 0; }
 .badge-ico { width: 34px; height: 34px; flex: 0 0 auto; padding: 6px; border-radius: 50%; color: var(--on-accent); background: var(--accent); }
 .badge-text { display: grid; gap: 1px; min-width: 0; }
 .badge-name { font-family: var(--font-display); font-weight: 800; font-size: 17px; line-height: 1.1; }
@@ -679,8 +685,8 @@ html[data-theme="gece"] .form-box.is-best { color: #1a0a20; }
 .invite-who { grid-area: who; display: flex; align-items: center; gap: 8px; min-width: 0; font-family: var(--font-display); font-weight: 700; font-size: 18px; }
 .invite-state { grid-area: state; justify-self: start; }
 .invite-row > .btn { grid-area: btn; }
-.invite-state-linked { color: var(--exact); border-color: color-mix(in srgb, var(--exact) 50%, transparent); }
-.invite-state-pending { color: var(--outcome); border-color: color-mix(in srgb, var(--outcome) 60%, transparent); }
+.invite-state-linked { color: var(--exact); border-color: rgba(63, 191, 134, 0.5); }
+.invite-state-pending { color: var(--outcome); border-color: rgba(243, 160, 58, 0.6); }
 .invite-state-none { color: var(--muted); border-style: dashed; }
 .invite-out { grid-area: out; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; margin-top: 8px; padding: 10px; border-radius: var(--radius-sm); background: var(--surface-2); border: 1px dashed var(--line-strong); animation: fade .2s ease both; }
 .invite-out[hidden] { display: none; }
@@ -703,20 +709,20 @@ html[data-theme="gece"] .form-box.is-best { color: #1a0a20; }
 /* çarpan etiketleri (meta satırında) */
 /* tek çarpan etiketi: kalkan = derbi, yıldız = joker (ikisi birden olmaz: derbiye joker konmaz, çarpan en çok ×2) */
 .tag-derby, .tag-joker { gap: 3px; }
-.tag-derby { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 60%, transparent); background: var(--accent-soft); }
+.tag-derby { color: var(--accent); border-color: rgba(240, 195, 65, 0.6); background: var(--accent-soft); }
 .tag-joker { color: var(--on-accent); background: var(--accent); border-color: transparent; }
 .match-when .tag { min-height: 20px; font-size: 12.5px; padding: 0 7px; }
 .match-when .tag-derby, .match-when .tag-joker { padding: 0 6px 0 5px; font-family: var(--font-display); font-weight: 800; font-size: 14px; }
 /* düzenlenen derbi kartı: joker yıldızının yerinde kalkan + "×2" (10. tur); 44 px'lik yıldız düğmesiyle aynı sağ hizada */
 .match-mine .tag-derby-x { min-height: 24px; padding: 0 7px 0 6px; font-family: var(--font-display); font-weight: 800; font-size: 14px; }
 /* derbi kartı: ince özel çerçeve (kart büyümez) */
-.match.is-derby { border-color: color-mix(in srgb, var(--accent) 55%, transparent); box-shadow: var(--shadow), inset 0 0 0 1px color-mix(in srgb, var(--accent) 30%, transparent); }
+.match.is-derby { border-color: rgba(240, 195, 65, 0.55); box-shadow: var(--shadow), inset 0 0 0 1px rgba(240, 195, 65, 0.3); }
 
 /* joker düğmesi: yalnız yıldız (ad aria-label'da); gerçek boyut 44×44 (negatif kenar boşluğuyla meta satırını büyütmez).
    Çerçeve yok; seçilince dolu yıldız + vurgu zemini. */
 .joker-btn {
   position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 4px;
-  min-width: 44px; height: 44px; margin: -9px -8px -9px 0; padding: 0;
+  min-width: 44px; height: 44px; margin: -9px -8px -6px 0; padding: 0;   /* alt -6: ilk satırın + düğmesine binmez (11. tur) */
   border-radius: 999px; border: 0; background: transparent; color: var(--muted);
   font-family: var(--font-display); font-weight: 700; font-size: 15px; letter-spacing: .02em; line-height: 1;
   transition: background-color .15s ease, transform .12s ease;
@@ -731,7 +737,7 @@ html[data-theme="gece"] .form-box.is-best { color: #1a0a20; }
 }
 .joker-btn .ico { position: relative; }
 .joker-btn.is-on .ico { animation: pop .35s cubic-bezier(.2, 1.6, .4, 1) both; }
-.match.is-joker.is-edit { border-color: color-mix(in srgb, var(--accent) 70%, transparent); }
+.match.is-joker.is-edit { border-color: rgba(240, 195, 65, 0.7); }
 
 /* "Jokerin" satırı ve hatırlatma (tek satır) */
 .joker-line { display: flex; align-items: center; gap: 6px; margin: 0 0 8px; font-size: 14px; color: var(--text); min-width: 0; }
@@ -745,7 +751,7 @@ html[data-theme="gece"] .form-box.is-best { color: #1a0a20; }
 .derby-band {
   position: relative; overflow: hidden; display: flex; align-items: center; gap: 8px; min-height: 40px;
   margin: 0 0 10px; padding: 6px 12px; border-radius: var(--radius-sm);
-  background: var(--accent-soft); border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+  background: var(--accent-soft); border: 1px solid rgba(240, 195, 65, 0.45);
 }
 .derby-mark { color: var(--accent); display: inline-flex; }
 .derby-title { font-family: var(--font-display); font-weight: 800; font-size: 16px; text-transform: uppercase; letter-spacing: .06em; color: var(--accent); white-space: nowrap; }
@@ -834,7 +840,7 @@ html[data-theme="gece"] .derby-band::after {
 /* son girişten beri bandı */
 .since {
   display: flex; align-items: center; gap: 8px; min-height: 40px; margin: 0 0 10px; padding: 0 0 0 12px;
-  border-radius: var(--radius-sm); border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent); background: var(--accent-soft);
+  border-radius: var(--radius-sm); border: 1px solid rgba(240, 195, 65, 0.45); background: var(--accent-soft);
   font-size: 14px; animation: rise .3s ease both;
 }
 .since-text { flex: 1 1 auto; min-width: 0; }
@@ -866,9 +872,10 @@ html[data-theme="gece"] .derby-band::after {
 .stats-sezon > .panel:first-child, .stats-oyuncu > .bigs:first-of-type { margin-top: 0; }
 
 /* grafik kartı */
-.viz-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: -4px 0 6px; }
-.viz-head .panel-title { margin: 0; min-width: 0; }
-.viz-tools { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; }
+.viz-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 8px; margin: -4px 0 6px; }
+/* 11. tur: başlık en uzun kelimesinden dar olmaz; düğmelere yer yoksa düğmeler alt satıra geçer (üst üste binmez) */
+.viz-head .panel-title { margin: 0; min-width: min-content; flex: 1 1 0; }
+.viz-tools { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; margin-left: auto; }
 /* takım penceresindeki "Tabloya çevir" (ui/lig.js) */
 .viz-tbtn { min-height: 44px; padding: 0 10px; margin: -6px -6px -6px 0; border: 0; background: transparent; color: var(--muted); font-size: 13.5px; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--line-strong); }
 .viz-tbtn.is-on { color: var(--accent); }
@@ -1018,7 +1025,7 @@ html[data-theme="gece"] .derby-band::after {
 .mini-bar i { display: block; height: 100%; background: var(--accent); border-radius: 2px; }
 .jlist { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 2px; font-size: 14px; }
 .jlist li { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.jlink { min-height: 40px; padding: 0 4px; border: 0; background: transparent; color: var(--text); font-weight: 600; text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 3px; }
+.jlink { min-height: 44px; padding: 0 4px; border: 0; background: transparent; color: var(--text); font-weight: 600; text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 3px; }
 .jres { font-weight: 700; color: var(--muted); }
 .jres.is-hit { color: var(--text); }
 .jd-part + .jd-part { margin-top: 12px; padding-top: 10px; border-top: 1px dashed var(--line-strong); }
@@ -1119,7 +1126,7 @@ html[data-theme="gece"] .tag-joker, html[data-theme="gece"] .seg-btn.is-on, html
 .once-card {
   display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: 0 6px;
   margin: 0 0 10px; padding: 4px 4px 4px 10px; border-radius: var(--radius); background: var(--surface);
-  border: 1px solid color-mix(in srgb, var(--accent) 55%, transparent); box-shadow: var(--shadow); animation: fade .25s ease both;
+  border: 1px solid rgba(240, 195, 65, 0.55); box-shadow: var(--shadow); animation: fade .25s ease both;
 }
 .once-ico { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; background: var(--accent-soft); color: var(--accent); }
 .once-ico .cupmark { color: var(--accent); }
@@ -1131,7 +1138,7 @@ html[data-theme="gece"] .tag-joker, html[data-theme="gece"] .seg-btn.is-on, html
 .once-share::before { content: ""; position: absolute; inset: 5px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--line-strong); }
 
 /* durum satırında kupa çipi: ikon + rakip adı */
-.chip-cup { min-height: 44px; gap: 5px; padding: 0 10px; font-weight: 700; color: var(--text); border-color: color-mix(in srgb, #d9a520 60%, transparent); }
+.chip-cup { min-height: 44px; gap: 5px; padding: 0 10px; font-weight: 700; color: var(--text); border-color: rgba(217, 165, 32, 0.6); }
 .chip-cup .chip-go { color: var(--muted); font-weight: 800; }
 .chip-cup.is-lost { opacity: .75; }
 .chip-cup-name { max-width: 9em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1203,7 +1210,7 @@ html[data-theme="gece"] .sq-check, html[data-theme="gece"] .sq-count.is-full { c
 .sp-miss { font-size: 12px; font-weight: 700; color: var(--muted); padding: 1px 6px; border-radius: 999px; border: 1px dashed var(--line-strong); }
 
 /* Kış Kupası: 3 turun eşleşme listesi (ağaç yok) */
-.cup-champ { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; padding: 10px 14px; border-radius: var(--radius); background: var(--surface); border: 1px solid color-mix(in srgb, #d9a520 60%, transparent); font-size: 16px; }
+.cup-champ { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; padding: 10px 14px; border-radius: var(--radius); background: var(--surface); border: 1px solid rgba(217, 165, 32, 0.6); font-size: 16px; }
 .cup-champ b { font-family: var(--font-display); font-weight: 800; font-size: 20px; }
 .cup-round { margin: 0 0 12px; }
 .cup-k { margin: 0 0 6px; font-family: var(--font-display); font-weight: 800; font-size: 16px; text-transform: uppercase; letter-spacing: .05em; }
@@ -1339,6 +1346,9 @@ html[data-theme="gece"] .bchip-ico { color: #1a0a20; }
 .chip-cal { display: inline-grid; place-items: center; margin-left: 1px; opacity: .75; }
 .chip-btn:active { transform: scale(.98); }
 .chip-open.chip-btn { font-size: 14.5px; padding: 0 10px 0 11px; gap: 5px; }
+/* 11. tur: uzun geri sayım metni dar ekranda iki satıra iner, kaptan taşmaz */
+.wk-status .chip { max-width: 100%; text-align: center; padding-top: 4px; padding-bottom: 4px; line-height: 1.2; }
+.wk-status .chip > * { min-width: 0; }
 .seg-ctl.seg-5 { grid-template-columns: repeat(5, minmax(0, 1fr)); }
 .seg-ctl.seg-5 .seg-btn { font-size: 14px; line-height: 1.05; padding: 2px 1px; }
 
@@ -1486,7 +1496,7 @@ button.lrow:hover { background: var(--surface-2); }
 /* hafta programı */
 .program { display: grid; gap: 4px; }
 .pg-close { display: flex; align-items: center; gap: 8px; margin: 0 0 4px; padding: 10px 12px; border-radius: var(--radius-sm); background: var(--surface-2); border: 1px solid var(--line); font-weight: 700; font-size: 14.5px; }
-.pg-close.is-open { border-color: color-mix(in srgb, var(--accent) 60%, transparent); }
+.pg-close.is-open { border-color: rgba(240, 195, 65, 0.6); }
 .pg-close .ico { flex: 0 0 auto; color: var(--accent); }
 .pg-prog { display: flex; align-items: center; gap: 6px; margin: 0 0 2px; padding: 0 12px; font-size: 14px; font-weight: 600; color: var(--muted); }
 .pg-prog .ico { color: var(--faint); }
@@ -1557,7 +1567,7 @@ button.lrow:hover { background: var(--surface-2); }
 .legend-row .legend { margin: 0; text-align: left; }
 .link-btn {
   min-height: 44px; padding: 0 4px; border: 0; background: transparent; color: var(--accent); font-weight: 700; font-size: 14.5px;
-  text-decoration: underline; text-underline-offset: 3px; text-decoration-color: color-mix(in srgb, var(--accent) 45%, transparent); white-space: nowrap;
+  text-decoration: underline; text-underline-offset: 3px; text-decoration-color: rgba(240, 195, 65, 0.45); white-space: nowrap;
 }
 .cup-past .cup-k { margin-top: 4px; }
 
@@ -1586,7 +1596,7 @@ button.hx-row:hover .hx-wk { color: var(--text); }
 .hx-hn { max-width: 100%; overflow: hidden; text-overflow: clip; white-space: nowrap; }
 .hx-c { position: relative; display: grid; place-items: center; border-radius: 4px; font-family: var(--font-display); font-weight: 600; font-size: 16px; background: var(--surface-2); }
 .hx-c.is-win { font-weight: 800; }
-.hx-c.is-me { outline: 1.5px solid color-mix(in srgb, var(--accent) 70%, transparent); outline-offset: -1.5px; }
+.hx-c.is-me { outline: 1.5px solid rgba(240, 195, 65, 0.7); outline-offset: -1.5px; }
 .hx-c.is-focus { outline: 2px solid var(--text); outline-offset: -2px; }
 .hx-star { position: absolute; top: 1px; right: 2px; font-style: normal; font-size: 10px; line-height: 1; }
 .hx-avg { display: grid; place-items: center; font-family: var(--font-display); font-weight: 800; font-size: 14.5px; color: var(--text); }
@@ -1617,15 +1627,15 @@ button.hx-row:hover .hx-wk { color: var(--text); }
 .wm-p { font-weight: 700; font-size: 14px; white-space: nowrap; }
 .wm-m { display: flex; align-items: center; gap: 2px; font-size: 13px; font-weight: 800; min-height: 14px; line-height: 1; }
 .wm-x { color: var(--accent); }
-.wm-c.k-exact { background: color-mix(in srgb, var(--exact) 26%, var(--surface-2)); }
+.wm-c.k-exact { background: rgb(50, 65, 73); }
 .wm-c.k-exact .wm-mark { color: var(--exact); }
-.wm-c.k-outcome { background: color-mix(in srgb, var(--outcome) 16%, var(--surface-2)); }
+.wm-c.k-outcome { background: rgb(77, 43, 52); }
 .wm-c.k-outcome .wm-mark { color: var(--outcome); }
 .wm-c.k-wrong .wm-mark { color: var(--wrong); }
 .wm-c.k-none { background: transparent; box-shadow: inset 0 0 0 1px var(--line); }
 .wm-c.k-none .wm-p, .wm-c.k-none .wm-mark { color: var(--faint); font-weight: 600; }
 .wm-c.is-joker { box-shadow: inset 0 0 0 2px var(--accent); }
-.wm-c.is-me { outline: 1.5px solid color-mix(in srgb, var(--accent) 70%, transparent); outline-offset: -1.5px; }
+.wm-c.is-me { outline: 1.5px solid rgba(240, 195, 65, 0.7); outline-offset: -1.5px; }
 .wm-c.is-focus { outline: 2px solid var(--text); outline-offset: -1px; }
 .wm-tot { margin-top: 3px; padding-top: 4px; border-top: 1px solid var(--line-strong); }
 .wm-tot .wm-pair { font-family: var(--font-body); font-size: 12px; }
@@ -1644,8 +1654,8 @@ button.hx-row:hover .hx-wk { color: var(--text); }
 }
 .mp.is-me { border-color: var(--accent); }
 .mp.is-joker { box-shadow: inset 0 0 0 1.5px var(--accent); }
-.mp.k-exact { background: color-mix(in srgb, var(--exact) 24%, var(--surface-2)); }
-.mp.k-outcome { background: color-mix(in srgb, var(--outcome) 15%, var(--surface-2)); }
+.mp.k-exact { background: rgb(49, 62, 71); }
+.mp.k-outcome { background: rgb(75, 42, 52); }
 .mp-who { display: flex; align-items: center; gap: 2px; max-width: 100%; min-width: 0; }
 .mp-who .pbadge { flex: 0 0 auto; width: 11px; height: 11px; }
 .mp-n { font-size: 12px; font-weight: 700; color: var(--muted); overflow: hidden; white-space: nowrap; }
@@ -1741,3 +1751,21 @@ button.hx-row:hover .hx-wk { color: var(--text); }
 .cs-real { color: var(--muted); }
 .cs-bias { display: flex; flex-direction: column; gap: 3px; margin-top: 2px; }
 .cs-bias-t { font-size: 12.5px; color: var(--muted); white-space: nowrap; }
+
+/* ---------- 11. tur: dar ekran (dosyanın sonunda: aynı seçicili önceki kuralları ezsin) ---------- */
+/* 11. tur: 320 px ve sayfa yakınlaştırmalı telefonlarda ad kelime ortasından bölünmesin, rakip adı ve oyuncu çipi kesilmesin */
+@media (max-width: 340px) {
+  .team-name { font-size: 15px; }
+  .fx { gap: 6px; padding: 0 8px; }
+  .fx-when { font-size: 12.5px; }
+  .fx-opp { font-size: 14px; }
+  .vchips { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+/* 310 px altı (yalnız sayfa/yazı yakınlaştırmalı telefonlar): ad sığmıyorsa harf ortasından bölünmez, tek satırda "…" ile kısalır */
+@media (max-width: 310px) {
+  .team-name { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; overflow-wrap: normal; }
+}
+@media (max-width: 300px) {
+  .team-name { font-size: 14px; }
+  .vchips { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

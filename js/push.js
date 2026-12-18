@@ -48,6 +48,14 @@ export async function registerServiceWorker() {
   }
 }
 
+/** Yeni sürüm var mı diye sw dosyasını yeniden kontrol ettirir (uygulama arka plandan dönünce; sessiz). */
+let lastUpdate = 0;
+export function updateServiceWorker() {
+  if (!registration || Date.now() - lastUpdate < 60000) return;
+  lastUpdate = Date.now();
+  try { registration.update()?.catch?.(() => {}); } catch { /* yok say */ }
+}
+
 async function readyRegistration() {
   if (!globalThis.navigator?.serviceWorker) return null;
   if (!registration) await registerServiceWorker();

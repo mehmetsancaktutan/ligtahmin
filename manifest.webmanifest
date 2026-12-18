@@ -4,7 +4,6 @@
   "description": "Arkadaşlar arası Trendyol Süper Lig 2026/27 skor tahmin oyunu.",
   "lang": "tr",
   "dir": "ltr",
-  "id": "./",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

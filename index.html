@@ -18,6 +18,33 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700;800&family=Barlow:wght@400;500;600;700&display=swap">
 <link rel="stylesheet" href="css/themes.css">
 <link rel="stylesheet" href="css/app.css">
+<script>
+// Açılış bekçisi: bir modül inemezse (çevrimdışı açılış, kopan bağlantı) ekran "Yükleniyor…"da donmasın.
+// js/app.js açılınca window.__akdBoot = true yapar; ondan sonra bu bekçi hiçbir şey yapmaz.
+(function () {
+  var shown = false;
+  function fail() {
+    var main = document.getElementById("main");
+    if (shown || window.__akdBoot || !main) return;
+    shown = true;
+    while (main.firstChild) main.removeChild(main.firstChild);
+    var box = document.createElement("div");
+    box.className = "empty";
+    var p = document.createElement("p");
+    p.textContent = "Uygulama yüklenemedi. İnternet bağlantını kontrol et.";
+    var b = document.createElement("button");
+    b.type = "button";
+    b.className = "btn btn-primary";
+    b.textContent = "Tekrar dene";
+    b.onclick = function () { location.reload(); };
+    box.appendChild(p);
+    box.appendChild(b);
+    main.appendChild(box);
+  }
+  window.addEventListener("error", function (e) { var t = e.target; if (t && t.tagName === "SCRIPT") fail(); }, true);
+  setTimeout(fail, 15000);
+})();
+</script>
 <script type="module" src="js/app.js"></script>
 </head>
 <body>

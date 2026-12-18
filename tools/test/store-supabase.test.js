@@ -787,3 +787,53 @@ test("supabase (6–7. tur): goller ve program anı modele gelir (bozuk satır a
     { player: null, admin: true, linked: true, push: false, reminders: true },
   ]);
 });
+
+test("supabase (11. tur): telefon saati yanlışsa sunucu saati (server_now) kilit ve geri sayımda kullanılır; RPC yoksa fark 0", async () => {
+  const AFTER_CLOSE = Date.parse("2026-12-13T12:30:00Z");   // 15. hafta 12:00'de kapandı
+  const withServer = (phoneNow, serverNow) => {
+    const client = createFakeSupabase({ now: () => serverNow });
+    seedFixtures(client);
+    const orig = client.rpc.bind(client);
+    client.rpc = async (name, args) => {
+      if (name === "server_now") { client.calls.push({ rpc: name }); return { data: serverNow, error: null }; }
+      return orig(name, args);
+    };
+    return { client, store: createSupabaseStore({ client, now: () => phoneNow, userAgent: "test" }) };
+  };
+  // telefon geride (hafta açık sanıyor), sunucu kapanmış: depo kilidi sunucu saatiyle → istek atmadan LOCKED
+  {
+    const { store, client } = withServer(NOW, AFTER_CLOSE);
+    await store.signIn("batuhan", "sifre-batuhan");
+    await store.load();
+    assert.equal(store.now(), AFTER_CLOSE);
+    await assert.rejects(store.savePredictions("Batuhan", 15, { 3: { home: 1, away: 0 } }), { code: "LOCKED" });
+    assert.equal(client.db.predictions.length, 0);
+    await store.load();   // 5 dakika dolmadan yeniden ölçülmez
+    assert.equal(client.calls.filter((c) => c.rpc === "server_now").length, 1);
+  }
+  // telefon ileride (kapandı sanıyor), sunucuya göre açık: yazabilir
+  {
+    const { store, client } = withServer(AFTER_CLOSE, NOW);
+    await store.signIn("batuhan", "sifre-batuhan");
+    await store.load();
+    assert.equal(store.now(), NOW);
+    await store.savePredictions("Batuhan", 15, { 3: { home: 1, away: 0 } });
+    assert.equal(client.db.predictions.filter((p) => p.week === 15).length, 1);
+  }
+  // 1 sn'den küçük fark yok sayılır
+  {
+    const { store } = withServer(NOW, NOW + 400);
+    await store.signIn("batuhan", "sifre-batuhan");
+    await store.load();
+    assert.equal(store.now(), NOW);
+  }
+  // SQL henüz uygulanmamış (fonksiyon yok): fark 0, bir daha sorulmaz, yükleme düşmez
+  {
+    const { store, client } = setup();
+    await store.signIn("batuhan", "sifre-batuhan");
+    await store.load();
+    await store.load();
+    assert.equal(store.now(), NOW);
+    assert.equal(client.calls.filter((c) => c.rpc === "server_now").length, 1);
+  }
+});
