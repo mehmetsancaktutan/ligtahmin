@@ -1,8 +1,8 @@
 // Service worker: bildirim gösterme, bildirime dokununca uygulamayı açma, çevrimdışı yedek.
 // Yalnız aynı kökenli GET istekleri önbelleğe girer (önce ağ, olmazsa önbellek). Supabase ve diğer
-// kökenler (veri, giriş, supabase-js) hiç önbelleklenmez. Sürüm değişince eski önbellek silinir.
+// kökenler (veri, giriş) hiç önbelleklenmez. Sürüm değişince eski önbellek silinir.
 
-const VERSION = "tahmin-v15-2";   // 15. iş: gerçek veriyle ekran düzeltmeleri, yerel fontlar, hatırlatma 24/3/1 saat. Önceki: v14-1 admin yetkileri (kilidi aç, tahmin düzelt, maç saati). Önceki: v13-1 (tahmin kapanışı ayarı), v11-1 (11. tur genel kontrol), v10-2 (Supabase bağlandı, derbiye joker yok)
+const VERSION = "tahmin-v15-3";   // 15. iş: gerçek veriyle ekran düzeltmeleri, yerel fontlar, hatırlatma 24/3/1 saat. Önceki: v14-1 admin yetkileri (kilidi aç, tahmin düzelt, maç saati). Önceki: v13-1 (tahmin kapanışı ayarı), v11-1 (11. tur genel kontrol), v10-2 (Supabase bağlandı, derbiye joker yok)
 // Uygulamanın açılması için gereken her dosya (sayfa, stil, BÜTÜN modüller, ikonlar). Kurulumda hepsi birden önbelleğe girer;
 // biri bile inmezse kurulum başarısız olur ve eski sürüm (tam önbelleğiyle) çalışmaya devam eder, tarayıcı sonra yeniden dener.
 // Modül eklenince/silinince bu liste de değişmeli: tools/test/static.test.js js/ ve css/ altındaki dosyalarla karşılaştırır.
@@ -24,6 +24,7 @@ const SHELL = [
   "./fonts/barlow-600-latin-ext.woff2", "./fonts/barlow-600-latin.woff2", "./fonts/barlow-700-latin-ext.woff2", "./fonts/barlow-700-latin.woff2",
   "./fonts/barlow-condensed-500-latin-ext.woff2", "./fonts/barlow-condensed-500-latin.woff2", "./fonts/barlow-condensed-600-latin-ext.woff2", "./fonts/barlow-condensed-600-latin.woff2",
   "./fonts/barlow-condensed-700-latin-ext.woff2", "./fonts/barlow-condensed-700-latin.woff2", "./fonts/barlow-condensed-800-latin-ext.woff2", "./fonts/barlow-condensed-800-latin.woff2",
+  "./lib/supabase-js-2.120.0.js",
   "./icons/favicon-64.png", "./icons/icon-192.png", "./icons/icon-512.png", "./icons/icon-maskable-512.png",
   "./icons/apple-touch-icon.png", "./icons/badge-96.png",
 ];
@@ -58,7 +59,7 @@ self.addEventListener("fetch", (event) => {
   const req = event.request;
   if (req.method !== "GET") return;
   const url = new URL(req.url);
-  if (url.origin !== self.location.origin) return;   // Supabase, CDN: dokunma
+  if (url.origin !== self.location.origin) return;   // Supabase: dokunma
   // no-cache: tarayıcının HTTP önbelleği (GitHub Pages max-age=600) yeniden doğrulanır; yayından hemen sonra
   // yeni index/app.js ile eski bir modül karışmaz (değişmemişse 304, ucuz).
   event.respondWith(

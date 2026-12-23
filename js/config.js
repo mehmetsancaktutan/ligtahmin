@@ -7,8 +7,8 @@
 export const SUPABASE_URL = "https://pnupjyczsxwagipaecyf.supabase.co";
 export const SUPABASE_PUBLISHABLE_KEY = "sb_publishable_4Lzm1W6IBhuzVW1qOhtqsQ_wQDe17lk";
 
-/** supabase-js (ESM). Sürüm sabit. */
-export const SUPABASE_JS_URL = "https://esm.sh/@supabase/supabase-js@2.120.0";
+/** supabase-js: sitenin kendi dosyası (sürüm sabit; dış siteye istek yok). Yol js/app.js'e göredir. */
+export const SUPABASE_JS_URL = "../lib/supabase-js-2.120.0.js";
 
 /** Giriş e-postası: <login>@akd.example.com (kullanıcı e-posta görmez). */
 export const EMAIL_DOMAIN = "akd.example.com";

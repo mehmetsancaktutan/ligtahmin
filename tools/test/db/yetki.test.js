@@ -162,7 +162,8 @@ test("başlamışlar dahil değilken açılan maç, saati sonradan değişse ya 
   const events = JSON.parse(tsdbRound(16)).events;
   const apply = (p) => one(db, "select private.apply_round_json(16::smallint, $1::jsonb) r", [JSON.stringify(p)]).then((x) => x.r);
   await apply({ events });
-  await db.query("update public.fixtures set kickoff = now() + interval '40 hours', kickoff_tentative = true, status = 'NS' where week = 16");
+  // yarınki yer tutucu → kapanış dün 19:00 (gün − 2): günün her saatinde kapalı
+  await db.query("update public.fixtures set kickoff = now() + interval '24 hours', kickoff_tentative = true, status = 'NS' where week = 16");
   await db.query("select private.stamp_locks()");
   assert.equal(await reopen(16, null), 9);
   const ev = events[0];

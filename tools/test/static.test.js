@@ -1,4 +1,5 @@
 // Kaynak denetimi: tarayıcıya giden dosyalarda sır, eski bulut, ham HTML ve beklenmeyen ağ isteği yok.
+import { createHash } from "node:crypto";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync, statSync } from "node:fs";
@@ -17,7 +18,9 @@ const SW = join(root, "sw.js");
 const MANIFEST = join(root, "manifest.webmanifest");
 const sources = [join(root, "index.html"), SW, MANIFEST, ...files(join(root, "js")), ...files(join(root, "css"))];
 const read = (p) => readFileSync(p, "utf8");
-const SUPABASE_JS = "https://esm.sh/@supabase/supabase-js@2.120.0";
+const SUPABASE_JS = "../lib/supabase-js-2.120.0.js";
+/** npm @supabase/supabase-js@2.120.0 dist/umd/supabase.js (paket sha512 imzası doğrulandı) */
+const SUPABASE_JS_SHA256 = "41d8bb734a812c41b876a55beb410fe817b5f3910effa2c0cae5199efdd1e474";
 
 test("tarayıcı dosyalarında sır ve eski bulut yok (sb_secret_, service_role, jsonbin, bcrypt anahtarı)", () => {
   for (const p of sources) {
@@ -44,17 +47,13 @@ test("HTML'e ham metin basılmıyor (innerHTML / insertAdjacentHTML / document.w
   }
 });
 
-test("dış adres yalnız sabit sürümlü supabase-js; fontlar yerel (yalnız config.js'te)", () => {
+test("dış adres yok (kütüphane ve fontlar yerel); yalnız veritabanının kendi adresi", () => {
   for (const p of sources) {
     for (const m of read(p).matchAll(/https?:\/\/[^\s"'()<>`]+/g)) {
       const url = m[0];
       if (url.startsWith("http://www.w3.org/2000/svg")) continue;
-      if (url === SUPABASE_JS) {
-        assert.equal(basename(p), "config.js", `${p}: supabase-js adresi yalnız config.js'te`);
-        continue;
-      }
-      // index.html: yalnız erken bağlantı (preconnect), kütüphanenin ve veritabanının kökeni
-      if (basename(p) === "index.html" && ["https://esm.sh", config.SUPABASE_URL].includes(url)) continue;
+      // index.html: yalnız erken bağlantı (preconnect), veritabanının kökeni
+      if (basename(p) === "index.html" && url === config.SUPABASE_URL) continue;
       // config.js'teki adres deseni (supabase.co) yorum/regex olarak geçebilir
       if (basename(p) === "config.js" && /supabase\\?\.co/.test(url)) continue;
       assert.fail(`${p}: beklenmeyen dış adres ${url}`);
@@ -71,6 +70,15 @@ test("config.js: URL ve anahtar ya ikisi de boş (demo) ya da *.supabase.co + pu
   }
   assert.ok(!/sb_secret_[A-Za-z0-9]|service_role|eyJ[A-Za-z0-9_-]{10,}/.test(read(join(root, "js", "config.js"))), "config.js'te sır yok");
   assert.equal(config.SUPABASE_JS_URL, SUPABASE_JS);
+});
+
+test("supabase-js: npm'deki dosyayla birebir aynı (yalnız ilk yorum ve son export satırı eklendi), createClient veriyor", async () => {
+  const lines = read(join(root, "lib", basename(SUPABASE_JS))).trimEnd().split("\n");
+  assert.equal(lines.pop(), "export const createClient = supabase.createClient;");
+  assert.match(lines.shift(), /^\/\* @supabase\/supabase-js 2\.120\.0 .*\*\/$/);
+  assert.equal(createHash("sha256").update(lines.join("\n")).digest("hex"), SUPABASE_JS_SHA256);
+  const mod = await import(new URL(SUPABASE_JS, new URL("../../js/app.js", import.meta.url)));
+  assert.equal(typeof mod.createClient, "function");
 });
 
 test("index.html modül olarak yükler, manifest ve ikonlar bağlı; package.json type=module", () => {
