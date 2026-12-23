@@ -1,7 +1,7 @@
 // İstatistik: üstte segment Sezon · Oyuncu · Karşılaştır.
 //   Sezon: puan yarışı (Puan/Sıra, vurgu modu), rekorlar, ayın oyuncusu, robotu yen, kafa kafaya ısı tablosu, haftalık grup
 //          ortalaması, Süper Lig gol krallığı (ilk 10; tam liste Tablo görünümünde, ui/lig.js topScorersBlock).
-//   Oyuncu: karne (en fazla 5 kutu, stats-season.karneBoxes; paylaş), rozet ikon şeridi (dokununca açıklama), takım haritası,
+//   Oyuncu: karne (en fazla 5 kutu, stats-season.karneBoxes; paylaş), rozet ikon şeridi (7 yer; kazanılana dokununca açıklama), takım haritası,
 //           taraftar gözlüğü, 1/X/2 eğilimi, joker ve derbi karnesi (tek kart), form, iyimserlik, puan dağılımı, en sık skorlar.
 //   Karşılaştır: ui/h2h.js (9. tur: çok yönlü, compareDetail).
 //   9. tur (Mehmet 13 Ara): göster/gizle düğmesi yok — bütün bloklar ve listeler açık (rekorlar, aylar, robot, joker listesi).
@@ -10,7 +10,7 @@
 import { PLAYERS, CLUBS, isPlayer } from "../data.js";
 import {
   playerProfile, seasonRace, records, monthlyMVP, robotBaseline, pairMatrix, jokerStats, derbyRecord,
-  accuracyTrend, pointsDistribution, karneBoxes,
+  accuracyTrend, pointsDistribution, karneBoxes, percents,
 } from "../stats.js";
 import { seasonTable } from "../scoring.js";
 import { h, s, crest, icon, playerBadge, crownMark } from "./dom.js";
@@ -20,7 +20,7 @@ import { isRunning } from "./standings.js";
 import { topScorersBlock, shortName } from "./lig.js";
 import { playerChips } from "./predict.js";
 import {
-  vizBlock, tableView, lineChart, columnChart, sparkLine, hBars, segBar, lineKey, pColor, fmt1, seqStyle,
+  vizBlock, tableView, lineChart, columnChart, sparkLine, hBars, segBar, lineKey, pColor, fmt1, fmtAxis, seqStyle, growBars,
 } from "./viz.js";
 
 const MONTHS = ["Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Haziran", "Temmuz", "Ağustos", "Eylül", "Ekim", "Kasım", "Aralık"];
@@ -52,22 +52,25 @@ const BADGE_ICON = {
 };
 
 /**
- * Rozet ikon şeridi: kazanılanlar tek satır, yalnız ikon; dokununca altta tek satır ad + açıklama (aynı anda tek).
- * Kazanılmamışlar gösterilmez (sayı başlıkta).
+ * Rozet ikon şeridi: 7 yer hep çizili, yalnız ikon. Kazanılan altın; dokununca altta tek satır ad + açıklama (aynı anda tek).
+ * Kazanılmayan kesik çerçeveli soluk daire (düğme değil, yazısız; anlamı ekran okuyucuda).
  */
 function badgeStrip(app, badges) {
   const { state } = app;
   const earned = badges.filter((b) => b.earned);
   const open = earned.find((b) => b.id === state.badgeOpen) || null;
-  return h("section", { class: "panel badge-panel" },
+  const ico = (b) => s("svg", { viewBox: "0 0 24 24", class: "bchip-ico", "aria-hidden": "true" },
+    s("path", { d: BADGE_ICON[b.id] || "", fill: "none", stroke: "currentColor", "stroke-width": 1.7, "stroke-linecap": "round", "stroke-linejoin": "round" }));
+  return h("section", { class: "panel badge-panel", "aria-label": "Rozetler" },
     h("h2", { class: "panel-title" }, "Rozetler", h("span", { class: "panel-sub" }, ` · ${earned.length}/${badges.length}`)),
-    earned.length ? h("ul", { class: "bstrip" }, earned.map((b) => h("li", null, h("button", {
+    h("ul", { class: "bstrip" }, badges.map((b) => h("li", null, !b.earned ? h("span", {
+      class: "bchip is-locked", role: "img", "aria-label": `${b.name}: kazanılmadı`, title: b.name,
+    }, ico(b)) : h("button", {
       type: "button", class: ["bchip", `badge-${b.id}`, open === b ? "is-open" : null], "aria-pressed": open === b ? "true" : "false",
       "aria-label": `${b.name}: ${b.detail || b.rule}`, title: b.name,
       onclick: () => { state.badgeOpen = open === b ? null : b.id; app.render(); },
     },
-    s("svg", { viewBox: "0 0 24 24", class: "bchip-ico", "aria-hidden": "true" },
-      s("path", { d: BADGE_ICON[b.id] || "", fill: "none", stroke: "currentColor", "stroke-width": 1.7, "stroke-linecap": "round", "stroke-linejoin": "round" })))))) : null,
+    ico(b))))),
     open ? h("p", { class: "bstrip-detail" }, h("b", null, open.name), ` · ${open.rule}${open.detail ? ` · ${open.detail}` : ""}`) : null);
 }
 
@@ -100,7 +103,7 @@ function miniSeg(options, value, onPick, label) {
     }, o.label)));
 }
 
-const who = (entries) => (entries.length > 1 ? `${entries[0].player} +${entries.length - 1}` : entries[0].player);
+const who = (entries) => (entries.length > 1 ? `${entries[0].player} ve ${entries.length - 1} kişi daha` : entries[0].player);
 
 // =============================================================================================
 // SEZON
@@ -124,7 +127,7 @@ function raceBlock(app, race) {
     xs: race.weeks, series, aria: mode === "puan" ? "Puan yarışı: haftalara göre toplam puan" : "Puan yarışı: haftalara göre sıra",
     invert: mode === "sira", yMin: mode === "sira" ? 1 : 0, yMax: mode === "sira" ? PLAYERS.length : undefined,
     yTicks: mode === "sira" ? [1, 3, 5, 7] : undefined,
-    yFmt: mode === "sira" ? (v) => `${v}.` : (v) => String(v),
+    yFmt: mode === "sira" ? (v) => `${v}.` : fmtAxis,
     tipTitle: (k) => `${race.weeks[k]}. hafta`,
     tipRows: (k) => race.series
       .map((sr) => ({ p: sr.player, v: vals(sr)[k], c: sr.cumulative[k] }))
@@ -226,11 +229,11 @@ function diffBars(rows, robotLabel) {
   const list = h("div", { class: "hbars dbars", style: { "--lw": "92px" } });
   for (const r of rows) {
     const w = Math.abs(r.diff) / span;
-    const left = r.diff < 0 ? zero - w : zero;
+    const left = r.diff < 0 ? zero - w : zero;   // geride: çubuk sıfır çizgisinden sola büyür
     list.append(h("div", { class: ["hbar", r.me ? "is-me" : null], title: r.title },
       h("span", { class: "hbar-label" }, r.label),
       h("span", { class: "hbar-track" },
-        h("span", { class: "hbar-fill dbar-fill", style: { left: `${left * 100}%`, width: `${w * 100}%` } })),
+        h("span", { class: ["hbar-fill", "dbar-fill", r.diff < 0 ? "is-neg" : null], style: { left: `${left * 100}%`, width: `${w * 100}%` } })),
       h("span", { class: "hbar-val" }, r.text)));
   }
   list.append(h("span", { class: "hbar-ref", style: { "--x": String(zero) }, "aria-hidden": "true" },
@@ -257,12 +260,15 @@ function robotBlock(app, rb) {
 
 function heatBlock(app, pm) {
   if (!pm || !pm.weeks) return null;
-  const vals = pm.matrix.flat().filter(Number.isFinite);
+  // ortak haftası olmayan çift "—": 0 galibiyet gibi okunmasın
+  const none = (i, j) => !pm.common[i][j];
+  const vals = pm.matrix.flatMap((row, i) => row.filter((v, j) => v !== null && !none(i, j)));
+  if (!vals.length) return null;
   const min = Math.min(...vals), max = Math.max(...vals);
   const tOf = (v) => (max > min ? (v - min) / (max - min) : 1);   // en az = en soluk, en çok = en belirgin
   const players = pm.players;
   const table = h("table", { class: "heat" },
-    h("caption", { class: "visually-hidden" }, "Kafa kafaya: satırdaki oyuncunun sütundakini haftalık puanda geçtiği hafta sayısı"),
+    h("caption", { class: "visually-hidden" }, "Kafa kafaya, yalnız ikisinin de oynadığı haftalar: satırdaki oyuncunun sütundakini haftalık puanda geçtiği hafta sayısı"),
     h("thead", null, h("tr", null, h("th", { scope: "col" }, h("span", { class: "visually-hidden" }, "Oyuncu")),
       players.map((p) => h("th", { scope: "col", title: p }, playerBadge(p), h("span", { class: "heat-h" }, short(p)))))),
     h("tbody", null, players.map((p, i) => h("tr", { class: p === app.state.me ? "is-me" : null },
@@ -270,10 +276,11 @@ function heatBlock(app, pm) {
       players.map((q, j) => {
         const v = pm.matrix[i][j];
         if (v === null || v === undefined) return h("td", { class: "heat-diag", "aria-label": "—" }, "");
-        return h("td", { style: seqStyle(tOf(v)), title: `${p}, ${q}'yi ${v} hafta geçti` }, String(v));
+        if (none(i, j)) return h("td", { class: "heat-none", title: `${p} – ${q}: ortak hafta yok`, "aria-label": "ortak hafta yok" }, "—");
+        return h("td", { style: seqStyle(tOf(v)), title: `${p} – ${q}: ${pm.common[i][j]} ortak haftanın ${v} tanesinde ${p} önde` }, String(v));
       })))));
   return h("section", { class: "panel", "aria-label": "Kafa kafaya" },
-    h("h2", { class: "panel-title" }, "Kafa kafaya", h("span", { class: "panel-sub" }, ` · ${pm.weeks} hafta`)),
+    h("h2", { class: "panel-title" }, "Kafa kafaya", h("span", { class: "panel-sub" }, " · ortak haftalar")),
     h("div", { class: "heat-wrap" }, table),
     h("p", { class: "viz-note heat-note" }, h("span", null, "Satırdaki, sütundakini kaç hafta geçti"),
       h("span", { class: "heat-legend", "aria-hidden": "true" }, String(min),
@@ -283,27 +290,28 @@ function heatBlock(app, pm) {
 
 function groupAvgBlock(app, race) {
   if (!race.weeks.length) return null;
-  const n = race.series.length;
-  const avgs = race.weeks.map((w, k) => race.series.reduce((a, sr) => a + sr.weekly[k], 0) / n);
-  const bestOf = (k) => race.series.reduce((b, sr) => (!b || sr.weekly[k] > b.weekly[k] ? sr : b), null);
+  // yalnız o hafta oynayanlar (Puan > Haftalar'daki "ort" ile aynı); kimse oynamadıysa sütun yok
+  const on = race.weeks.map((w, k) => race.series.filter((sr) => sr.joined[k]));
+  const avgs = on.map((list, k) => (list.length ? list.reduce((a, sr) => a + sr.weekly[k], 0) / list.length : null));
+  const bestOf = (k) => on[k].reduce((b, sr) => (!b || sr.weekly[k] > b.weekly[k] ? sr : b), null);
   const running = race.weeks.map((w) => isRunning(app.state.model, w));
-  const done = avgs.filter((_, k) => !running[k]);
+  const done = avgs.filter((v, k) => v !== null && !running[k]);
   const mean = done.length ? done.reduce((a, b) => a + b, 0) / done.length : null;
   return vizBlock(app, {
     id: "gavg", title: "Haftalık grup ortalaması",
     chart: columnChart({
-      labels: race.weeks, values: avgs, partial: running, aria: "Haftalara göre grubun ortalama puanı", yFmt: (v) => String(v),
+      labels: race.weeks, values: avgs, partial: running, aria: "Haftalara göre oynayanların ortalama puanı",
       ref: mean === null ? null : { value: mean, label: `ort ${fmt1(mean)}` },
       tip: (k) => {
         const b = bestOf(k);
-        return { title: `${race.weeks[k]}. hafta${running[k] ? " · sürüyor" : ""}`, rows: [{ value: fmt1(avgs[k]), label: "ortalama" }, { value: String(b.weekly[k]), label: `en iyi: ${b.player}` }] };
+        return { title: `${race.weeks[k]}. hafta${running[k] ? " · sürüyor" : ""}`, rows: [{ value: fmt1(avgs[k]), label: "ortalama" }, ...(b ? [{ value: String(b.weekly[k]), label: `en iyi: ${b.player}` }] : [])] };
       },
     }),
     table: () => tableView(["Hafta", "Ortalama", "En iyi"], race.weeks.map((w, k) => {
       const b = bestOf(k);
-      return [`${w}${running[k] ? " (sürüyor)" : ""}`, fmt1(avgs[k]), `${b.player} ${b.weekly[k]}`];
+      return [`${w}${running[k] ? " (sürüyor)" : ""}`, fmt1(avgs[k]), b ? `${b.player} ${b.weekly[k]}` : "—"];
     })),
-    note: running.some(Boolean) ? "Çizgi: sezon ortalaması · soluk: süren hafta (katılmaz)" : "Çizgi: sezon ortalaması",
+    note: running.some(Boolean) ? "Yalnız oynayanlar · çizgi: sezon ortalaması · soluk: süren hafta (katılmaz)" : "Yalnız oynayanlar · çizgi: sezon ortalaması",
   });
 }
 
@@ -346,7 +354,7 @@ function teamMap(app, prof) {
   return vizBlock(app, {
     id: "tmap", title: "Takım haritası", chart: cells,
     table: () => tableView(["Takım", "Maç", "p/maç"], sorted.map((g) => [shortName(g.team), String(g.matches), Number.isFinite(g.avg) ? fmt1(g.avg) : "–"])),
-    note: "Takım takım maç başı puanın; belirgin renk = iyi.",
+    note: "Takım takım maç başı puan; belirgin renk = iyi.",
   });
 }
 
@@ -359,7 +367,7 @@ function fanBlock(app, fan) {
       { label: h("span", { class: "hb-name" }, crest(fan.team, 20), h("span", null, "Maçlarında")), value: fan.teamAvg ?? 0, text: `${fmt1(fan.teamAvg)} p`, me: true },
       { label: h("span", { class: "hb-name" }, h("span", null, "Genel")), value: fan.overallAvg ?? 0, text: `${fmt1(fan.overallAvg)} p` },
     ], { max, labelW: 110 }),
-    h("p", { class: "viz-note" }, `Kazanır dedin %${Math.round((fan.winPredRate ?? 0) * 100)} · kazandı %${Math.round((fan.winActualRate ?? 0) * 100)} (${fan.teamMatches} maç).`));
+    h("p", { class: "viz-note" }, `Kazanır tahmini %${Math.round((fan.winPredRate ?? 0) * 100)} · kazandı %${Math.round((fan.winActualRate ?? 0) * 100)} (${fan.teamMatches} maç).`));
 }
 
 function optimismBlock(app, opt) {
@@ -368,23 +376,26 @@ function optimismBlock(app, opt) {
   return h("section", { class: "panel", "aria-label": "İyimserlik" },
     h("h2", { class: "panel-title" }, "İyimserlik", h("span", { class: "panel-sub" }, " · gol/maç")),
     hBars([
-      { label: "Tahminin", value: opt.predGoals ?? 0, text: fmt1(opt.predGoals), me: true },
+      { label: "Tahmin", value: opt.predGoals ?? 0, text: fmt1(opt.predGoals), me: true },
       { label: "Gerçek", value: opt.actualGoals ?? 0, text: fmt1(opt.actualGoals) },
     ], { labelW: 84 }),
-    h("p", { class: "viz-note" }, Math.abs(d) < 0.15 ? "Gol beklentin gerçeğe çok yakın." : d > 0 ? `Maç başı ${fmt1(d)} gol fazla bekliyorsun.` : `Maç başı ${fmt1(-d)} gol az bekliyorsun.`));
+    h("p", { class: "viz-note" }, Math.abs(d) < 0.15 ? "Gol beklentisi gerçeğe çok yakın." : d > 0 ? `Beklenti maç başı ${fmt1(d)} gol fazla.` : `Beklenti maç başı ${fmt1(-d)} gol az.`));
 }
 
 function mixBlock(app, mix) {
   if (!mix || !mix.matches) return null;
-  const parts = (m) => [
-    { label: "1", value: m.counts.home, color: "var(--mix-home)", text: `%${Math.round((m.rates.home ?? 0) * 100)}`, ink: "var(--mix-home-ink)" },
-    { label: "X", value: m.counts.draw, color: "var(--mix-draw)", text: `%${Math.round((m.rates.draw ?? 0) * 100)}`, ink: "var(--mix-draw-ink)" },
-    { label: "2", value: m.counts.away, color: "var(--mix-away)", text: `%${Math.round((m.rates.away ?? 0) * 100)}`, ink: "var(--mix-away-ink)" },
-  ];
+  const parts = (m) => {
+    const [p1, px, p2] = percents([m.counts.home, m.counts.draw, m.counts.away]) || [0, 0, 0];   // toplamı 100
+    return [
+      { label: "1", value: m.counts.home, color: "var(--mix-home)", text: `%${p1}`, ink: "var(--mix-home-ink)" },
+      { label: "X", value: m.counts.draw, color: "var(--mix-draw)", text: `%${px}`, ink: "var(--mix-draw-ink)" },
+      { label: "2", value: m.counts.away, color: "var(--mix-away)", text: `%${p2}`, ink: "var(--mix-away-ink)" },
+    ];
+  };
   return h("section", { class: "panel", "aria-label": "1/X/2 eğilimi" },
     h("h2", { class: "panel-title" }, "1 / X / 2 eğilimi", h("span", { class: "panel-sub" }, ` · ${mix.matches} maç`)),
     h("div", { class: "mixrows" },
-      h("div", { class: "mixrow" }, h("span", { class: "mixrow-l" }, "Tahminin"), segBar(parts(mix.pred), { tall: true, label: "Tahminlerin" })),
+      h("div", { class: "mixrow" }, h("span", { class: "mixrow-l" }, "Tahmin"), segBar(parts(mix.pred), { tall: true, label: "Tahminler" })),
       h("div", { class: "mixrow" }, h("span", { class: "mixrow-l" }, "Gerçek"), segBar(parts(mix.actual), { tall: true, label: "Gerçek sonuçlar" }))),
     h("p", { class: "mix-legend" },
       [["var(--mix-home)", "1 ev sahibi"], ["var(--mix-draw)", "X beraberlik"], ["var(--mix-away)", "2 deplasman"]]
@@ -418,7 +429,7 @@ function jokerDerbyBlock(app, js, dr) {
         ? segBar([
           { label: "Tam", value: dr.exact, color: "var(--exact)", text: `${dr.exact} tam`, ink: "var(--on-status)" },
           { label: "Taraf", value: dr.outcome, color: "var(--outcome)", text: `${dr.outcome} taraf`, ink: "var(--on-status)" },
-          { label: "Tutmadı", value: dr.wrong, color: "var(--wrong)", text: `${dr.wrong} yok`, ink: "var(--on-status)" },
+          { label: "Tutmadı", value: dr.wrong, color: "var(--wrong)", text: `${dr.wrong} tutmadı`, short: `✕ ${dr.wrong}`, ink: "var(--on-status)" },
         ], { tall: true, label: "Derbi tahminleri" })
         : null,
       h("p", { class: "viz-note" }, dr.played ? `${dr.points} p · maç başı ${fmt1(dr.avg)}${base}` : "Derbi tahmini yok.")));
@@ -451,14 +462,14 @@ function distBlock(app, dist) {
       tip: (k) => ({ title: `${by[k].points} puan`, rows: [{ value: String(by[k].count), label: "maç" }] }),
     }),
     table: () => tableView(["Puan", "Maç"], by.map((b) => [String(b.points), String(b.count)])),
-    note: dist.missed ? `${dist.missed} sonuçlu maçta tahminin yok.` : null,
+    note: dist.missed ? `${dist.missed} sonuçlu maçta tahmin yok.` : null,
   });
 }
 
 function favBlock(app, fav) {
   if (!fav || !fav.top.length) return null;
   return h("section", { class: "panel", "aria-label": "En sık skorlar" },
-    h("h2", { class: "panel-title" }, "En sık skorların", h("span", { class: "panel-sub" }, ` · ${fav.total} tahmin`)),
+    h("h2", { class: "panel-title" }, "En sık skorlar", h("span", { class: "panel-sub" }, ` · ${fav.total} tahmin`)),
     hBars(fav.top.map((f) => ({
       label: h("span", { class: "fav-score" }, f.score.replace("-", " – ")), value: f.count, text: `${f.count}`,
     })), { labelW: 70, max: fav.top[0].count }));
@@ -521,5 +532,6 @@ export function renderStats(app) {
     if (!PLAYERS.includes(state.h2hA) || state.h2hTouched !== true) state.h2hA = state.statsPlayer;
     view.append(compareSection(app));
   }
+  growBars(view, `${seg}|${seg === "oyuncu" ? state.statsPlayer : seg === "karsilastir" ? `${state.h2hA}|${state.h2hB}` : ""}`);
   return view;
 }

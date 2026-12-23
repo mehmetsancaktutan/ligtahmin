@@ -1,7 +1,7 @@
 // Karşılaştır (İstatistik sekmesinin altında; 9. tur, SPEC9 D — Mehmet 13 Ara: "karşılaştır sadece puan olmasın").
 // Üstte iki oyuncu seçici (ben varsayılan A) ve toplam + hafta G-B-M. Altında, hepsi açık (göster/gizle yok):
 //   1. Yan yana karne: iki sütun, ortada etiket; iyi olan taraf KALIN ve altı çizili (renk tek başına değil).
-//   2. Hafta düellosu: G-B-M + haftalık fark çubukları (ıraksak: ortada sıfır çizgisi, sola A, sağa B; iki renk + işaretli sayı).
+//   2. Hafta düellosu (yalnız ikisinin de oynadığı haftalar): G-B-M + haftalık fark çubukları (ıraksak: ortada sıfır çizgisi, sola A, sağa B; iki renk + işaretli sayı).
 //   3. Puan farkı: kümülatif fark çizgisi (tek çizgi, sıfır çizgisi; üstü A önde, altı B önde) + "kim önde" dönemleri.
 //   4. Aynı maça bakış: aynı skor / aynı taraf (%), ikisinin de tam bildiği, en çok ayrıştıkları maçlar (ilk 5).
 //   5. Takım bazında: en farklı 3 takım ("GS maçlarında Bora +0,8", maç başı puan).
@@ -13,13 +13,14 @@
 // Bütün sayılar stats.compareDetail'den (yalnız kapanmış haftalar); puan burada hesaplanmaz. Dış metin textContent (h / s).
 
 import { PLAYERS } from "../data.js";
-import { compareDetail, KIND_MARK } from "../stats.js";
+import { compareDetail, percents, KIND_MARK } from "../stats.js";
 import { h, s, playerBadge, crest } from "./dom.js";
 import { vizBlock, tableView, segBar, fmt1 } from "./viz.js";
 
 const num = (v) => (v === null || v === undefined ? "–" : String(v));
 const pctText = (v) => (v === null || v === undefined ? "–" : `%${v}`);
-const rate = (x) => (x === null || x === undefined ? "–" : `%${Math.round(x * 100)}`);
+/** 1 · X · 2 yüzdeleri (toplamı 100). counts: {home, draw, away} */
+const mixPct = (c) => (percents([c.home, c.draw, c.away]) || []).map((p) => `%${p}`);
 const signed = (v, f = String) => (v > 0 ? `+${f(v)}` : v < 0 ? `−${f(-v)}` : f(0));
 
 /**
@@ -36,14 +37,14 @@ export function cardValue(key, v) {
     case "derby": return v.played ? { main: num(v.points), sub: `${v.played} maç` } : { main: "–" };
     case "optimism": return v.matches ? { main: fmt1(v.predGoals), sub: `gerçek ${fmt1(v.actualGoals)}` } : { main: "–" };
     case "bias": return v.matches
-      ? { main: `${rate(v.rates.home)} · ${rate(v.rates.draw)} · ${rate(v.rates.away)}`, bar: v.counts }
+      ? { main: mixPct(v.counts).join(" · "), bar: v.counts }
       : { main: "–" };
     default: return { main: num(v) };
   }
 }
 
 /** Karne etiketi (motorun Türkçe etiketi; iki satırlıkları kısaltır). */
-const CARD_LABEL = { optimism: "İyimserlik (gol)", bias: "1 · X · 2", missed: "Tahminsiz maç" };
+const CARD_LABEL = { avgWeek: "Oynadığı hafta ort.", optimism: "İyimserlik (gol)", bias: "1 · X · 2", missed: "Tahminsiz maç" };
 /** Karnede gösterilen satırlar (motor hepsini verir; kalabalık olmasın diye 7'si). */
 export const KARNE_KEYS = Object.freeze(["points", "exact", "sidePct", "avgWeek", "bestWeek", "streak", "joker"]);
 
@@ -146,8 +147,10 @@ function gapChart(cd, a, b) {
         s("title", null, `${p.week}. hafta: ${p.diff === 0 ? "eşit" : `${p.diff > 0 ? a : b} ${Math.abs(p.diff)} önde`}`)));
     });
     // bölge etiketleri: üst A önde, alt B önde (renk tek başına değil)
-    if (hi > 0) svg.append(s("text", { x: W - padR, y: padT + 9, class: "gap-lab", "text-anchor": "end" }, `${a} önde`));
-    if (lo < 0) svg.append(s("text", { x: W - padR, y: H - padB - 4, class: "gap-lab", "text-anchor": "end" }, `${b} önde`));
+    // çizginin ucu o köşedeyse etiket sola geçer (çizginin üstüne binmesin)
+    const at = (near) => (near ? { x: padL + 4, "text-anchor": "start" } : { x: W - padR, "text-anchor": "end" });
+    if (hi > 0) svg.append(s("text", { ...at(last.diff > hi / 2), y: padT + 9, class: "gap-lab" }, `${a} önde`));
+    if (lo < 0) svg.append(s("text", { ...at(last.diff < lo / 2), y: H - padB - 4, class: "gap-lab" }, `${b} önde`));
   }
   const spanText = (sp) => `${sp.from === sp.to ? `${sp.from}.` : `${sp.from}–${sp.to}.`} hf ${sp.lead === "a" ? a : sp.lead === "b" ? b : "eşit"}`;
   return h("div", { class: "gap-wrap" }, svg,
@@ -204,6 +207,7 @@ function styleSection(cd, a, b) {
   const bias = cd.card.find((r) => r.key === "bias");
   const col = (p, st, who) => {
     const o = opt?.[who], bi = bias?.[who];
+    const [p1, px, p2] = bi?.matches ? mixPct(bi.counts) : [];
     return h("div", { class: "cs-col" },
       h("span", { class: "cs-h" }, playerBadge(p), h("span", null, p)),
       st.top.length ? h("ol", { class: "cs-list" }, st.top.map((x) => h("li", null, h("b", null, x.score), h("span", null, ` ×${x.count}`))))
@@ -216,7 +220,7 @@ function styleSection(cd, a, b) {
           { label: "X", value: bi.counts.draw, color: "var(--mix-draw)" },
           { label: "2", value: bi.counts.away, color: "var(--mix-away)" },
         ], { label: `${p} 1 · X · 2` }),
-        h("span", { class: "cs-bias-t" }, `1 ${rate(bi.rates.home)} · X ${rate(bi.rates.draw)} · 2 ${rate(bi.rates.away)}`)) : null);
+        h("span", { class: "cs-bias-t" }, `1 ${p1} · X ${px} · 2 ${p2}`)) : null);
   };
   const ta = cd.style.a.top[0]?.score, tb = cd.style.b.top[0]?.score;
   return h("section", { class: "panel cmp-style", "aria-label": "Tahmin tarzı" },
@@ -254,21 +258,21 @@ export function compareSection(app) {
       h("span", { class: "h2h-name" }, a), h("span", { class: "h2h-total" }, String(pts.a))),
     h("div", { class: "h2h-mid" },
       h("span", { class: "h2h-record" },
-        h("b", null, String(cd.duel.won)), " – ", String(cd.duel.drawn), " – ", h("b", null, String(cd.duel.lost))),
-      h("span", { class: "h2h-record-label", title: `Hafta: ${a} kazandı · berabere · ${b} kazandı` }, "hafta G · B · M")),
+        cd.duel.common ? [h("b", null, String(cd.duel.won)), " – ", String(cd.duel.drawn), " – ", h("b", null, String(cd.duel.lost))] : "–"),
+      h("span", { class: "h2h-record-label", title: `Ortak hafta: ${a} kazandı · berabere · ${b} kazandı` }, cd.duel.common ? "hafta G · B · M" : "ortak hafta yok")),
     h("div", { class: ["h2h-side", lead === "b" ? "is-lead" : null] },
       h("span", { class: "h2h-name" }, b), h("span", { class: "h2h-total" }, String(pts.b)))));
 
   view.append(cardSection(cd, a, b));
   const d = cd.duel;
   view.append(vizBlock(app, {
-    id: "cmp-duel", cls: "cmp-duel", title: "Hafta düellosu",
-    lead: d.won === d.lost ? `Haftalar eşit: ${d.won}–${d.lost}${d.drawn ? `, ${d.drawn} berabere` : ""}`
+    id: "cmp-duel", cls: "cmp-duel", title: "Hafta düellosu", sub: `${d.common} ortak hafta`,
+    lead: !d.common ? null : d.won === d.lost ? `Haftalar eşit: ${d.won}–${d.lost}${d.drawn ? `, ${d.drawn} berabere` : ""}`
       : `${d.won > d.lost ? a : b} ${Math.max(d.won, d.lost)} haftayı aldı, ${d.won > d.lost ? b : a} ${Math.min(d.won, d.lost)}${d.drawn ? `, ${d.drawn} berabere` : ""}`,
-    chart: duelChart(cd, a, b),
-    table: () => tableView(["Hafta", a, b, "Fark"],
+    chart: d.common ? duelChart(cd, a, b) : h("p", { class: "empty empty-sm" }, "Birlikte oynadıkları hafta yok."),
+    table: d.common ? () => tableView(["Hafta", a, b, "Fark"],
       [...cd.duel.weeks].reverse().map((w) => [String(w.week), String(w.a), String(w.b), w.diff === 0 ? "0" : signed(w.diff)]),
-      "Hafta düellosu"),
+      "Hafta düellosu") : null,
   }));
   view.append(vizBlock(app, {
     id: "cmp-gap", cls: "cmp-gap", title: "Puan farkı", sub: "birikimli",
@@ -278,7 +282,7 @@ export function compareSection(app) {
       [...cd.gap.series].reverse().map((p) => [String(p.week), p.diff === 0 ? "0" : signed(p.diff), p.lead === "a" ? a : p.lead === "b" ? b : "eşit"]),
       "Birikimli puan farkı"),
   }));
-  view.append(sameSection(cd, a, b));
+  if (cd.same.common) view.append(sameSection(cd, a, b));
   const teams = teamsSection(cd, a, b);
   if (teams) view.append(teams);
   view.append(styleSection(cd, a, b));

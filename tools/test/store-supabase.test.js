@@ -298,6 +298,19 @@ test("supabase: oturum yokken session() null; yanlış şifre 'Şifre yanlış'"
   await assert.rejects(store.signIn("mallory", "x"), { code: "INVALID" });
 });
 
+test("supabase: girişte yalnız geçersiz bilgi 'Şifre yanlış'; 429, 5xx ve diğerleri kendi nedeniyle (AUTH kodu değil)", async () => {
+  const { client, store } = setup();
+  const fail = (error) => { client.auth.signInWithPassword = async () => ({ data: { session: null }, error }); };
+  fail({ status: 429, code: "over_request_rate_limit", message: "Request rate limit reached" });
+  await assert.rejects(store.signIn("bora", "x"), { code: "RATE", message: "Çok fazla deneme, birkaç dakika sonra dene" });
+  fail({ status: 500, code: "unexpected_failure", message: "boom" });
+  await assert.rejects(store.signIn("bora", "x"), { code: "SERVER", message: "Sunucu yanıt vermedi, tekrar dene" });
+  fail({ status: 400, code: "user_banned", message: "User is banned" });
+  await assert.rejects(store.signIn("bora", "x"), { code: "SERVER", message: "Giriş yapılamadı." });
+  fail({ status: 0, name: "AuthRetryableFetchError", message: "Failed to fetch" });
+  await assert.rejects(store.signIn("bora", "x"), { code: "NETWORK" });
+});
+
 test("supabase: giriş e-postası <login>@akd.example.com; oturum oyuncu adını ve admin bilgisini verir", async () => {
   const { store, client } = setup();
   const s = await store.signIn("batuhan", "sifre-batuhan");

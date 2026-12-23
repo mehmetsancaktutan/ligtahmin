@@ -11,6 +11,7 @@ import { seasonLockAt, seasonLocked, canSeeSeasonPick } from "../lock.js";
 import { seasonTeamCount } from "../store.js";
 import { leagueTable, seasonPickPoints, seasonPickPointsNow, seasonPickStatus } from "../stats.js";
 import { h, crest, icon, modal, toast, playerBadge } from "./dom.js";
+import { daysUntil } from "./lig.js";
 
 const Q = {
   champion: { label: "Şampiyon", ask: "Şampiyon kim olur?" },
@@ -18,7 +19,6 @@ const Q = {
   relegated: { label: "Düşenler", ask: "Hangi takımlar düşer?" },
 };
 const code = (t) => CLUBS[t]?.code || t;
-const DAY = 86400000;
 
 const LOCK_FMT = (() => {
   try { return new Intl.DateTimeFormat("tr-TR", { timeZone: "Europe/Istanbul", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }); } catch { return null; }
@@ -194,8 +194,7 @@ export function seasonCta(app, { compact = false } = {}) {
   const model = state.model;
   const done = picksDone(model, state.me);
   if (compact && done === SEASON_QUESTIONS.length) return null;
-  const left = seasonLockAt(model) - app.now();
-  const days = Math.max(0, Math.ceil(left / DAY));
+  const days = Math.max(0, daysUntil(seasonLockAt(model), app.now()));
   const status = done === SEASON_QUESTIONS.length ? "Hazır" : `${done}/3 soru`;
   if (compact) {
     return h("button", {
@@ -211,7 +210,7 @@ export function seasonCta(app, { compact = false } = {}) {
   h("span", { class: "sq-cta-ico", "aria-hidden": "true" }, icon(done === SEASON_QUESTIONS.length ? "check" : "season", 22)),
   h("span", { class: "sq-cta-text" },
     h("b", null, "Sezon tahmini"),
-    h("span", { class: "sq-cta-sub" }, `${status} · kilit ${lockText(model)}${days <= 7 ? ` · ${days} gün` : ""}`)),
+    h("span", { class: "sq-cta-sub" }, `${status} · kilit ${lockText(model)}${days <= 7 ? ` · ${days ? `${days} gün` : "bugün"}` : ""}`)),
   h("span", { class: "sq-cta-go" }, done === SEASON_QUESTIONS.length ? "Değiştir" : "Yap ›"));
 }
 

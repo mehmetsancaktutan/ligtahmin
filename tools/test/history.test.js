@@ -148,7 +148,8 @@ test("seasonHeat: kapanmış ve sonuçlu haftalar, en yeni üstte; birinci, grup
   const [w9, w8] = h.weeks;
   assert.deepEqual(w9.winners, ["Batuhan"]);
   assert.equal(w9.top, 13);
-  assert.equal(w9.avg, 22 / 7);
+  assert.equal(w9.avg, 22 / 3, "15. tur: yalnız oynayan 3 kişi (önceden 7'ye bölünüyordu)");
+  assert.deepEqual(w9.cells.filter((c) => c.joined).map((c) => c.player), ["Batuhan", "Bora", "Furkan"]);
   assert.equal(w9.cells[PLAYERS.indexOf("Batuhan")].winner, true);
   assert.equal(w9.cells[PLAYERS.indexOf("Bora")].winner, false);
   assert.deepEqual(w8.winners, ["Bora"]);
@@ -189,9 +190,10 @@ test("standingsView 9. tur alanları: move (geçen haftaya göre, aynı ölçüt
     const src = t.rows.find((x) => x.player === r.player);
     assert.equal(r.move, src.rankDelta, "puan ölçütünde move = seasonTable.rankDelta");
     assert.equal(r.missed, S.missedMatches(m, r.player).count);
-    // ort/hafta yalnız bitmiş haftalar (her maç sonuçlu ya da PST/CANC); süren hafta girmez
+    // ort/hafta yalnız bitmiş (her maç sonuçlu ya da PST/CANC) ve oynadığı haftalar; süren hafta girmez
     const done = t.weeks.filter((w) => [...Array(MATCHES_PER_WEEK).keys()]
-      .every((i) => isComplete(m.results?.[w]?.[i]) || ["PST", "CANC"].includes(m.fixtures?.[w]?.[i]?.status)));
+      .every((i) => isComplete(m.results?.[w]?.[i]) || ["PST", "CANC"].includes(m.fixtures?.[w]?.[i]?.status)))
+      .filter((w) => S.playedWeek(m, r.player, w));
     assert.equal(r.avgWeek, done.length ? done.reduce((n, w) => n + (src.weekly[w] ?? 0), 0) / done.length : null);
     assert.equal(r.jokerExtra, S.jokerStats(m, r.player).extraPoints);
   }
@@ -320,7 +322,7 @@ test("compareDetail gizlilik ve geçersiz girdi: kapanmamış haftanın verisi h
   assert.deepEqual(none.style.a.top, []);
 });
 
-test("compareDetail demo verisinde tutarlı: toplam = seasonTable, düello = headToHead, kümülatif son = toplam farkı, takımlar ≤ 3", async () => {
+test("compareDetail demo verisinde tutarlı: toplam = seasonTable, düello = ortak haftalar, kümülatif son = toplam farkı, takımlar ≤ 3", async () => {
   const m = await demoWithRules();
   const t = seasonTable(m);
   assert.ok(t.weeks.every((w) => isWeekClosed(m, w, NOW)), "demo: bütün puanlı haftalar kapanmış");
@@ -333,7 +335,10 @@ test("compareDetail demo verisinde tutarlı: toplam = seasonTable, düello = hea
       assert.equal(pts.a, t.rows.find((r) => r.player === a).total);
       assert.equal(pts.b, t.rows.find((r) => r.player === b).total);
       const h = headToHead(m, a, b);
-      assert.deepEqual([c.duel.won, c.duel.drawn, c.duel.lost], [h.winsA, h.ties, h.winsB]);
+      const both = h.weeks.filter((x) => S.playedWeek(m, a, x.week) && S.playedWeek(m, b, x.week));
+      assert.deepEqual([c.duel.won, c.duel.drawn, c.duel.lost],
+        [both.filter((x) => x.a > x.b).length, both.filter((x) => x.a === x.b).length, both.filter((x) => x.a < x.b).length]);
+      assert.equal(c.duel.common, both.length);
       assert.equal(c.gap.series.at(-1).diff, h.totalA - h.totalB);
       assert.ok(c.same.sameScore.count <= c.same.sameSide.count && c.same.sameSide.count <= c.same.common);
       assert.ok(c.same.diverged.length <= 5 && c.same.diverged.length <= c.same.divergedCount);
@@ -373,11 +378,75 @@ test("ort/hafta yalnız bitmiş haftalar: süren hafta ortalamayı düşürmez; 
   const v = S.standingsView(m, t, "puan");
   const bat = v.rows.find((r) => r.player === "Batuhan");
   assert.equal(bat.avgWeek, (27 + 24) / 2, "2. hafta (1/9) girmez; 3. haftada ertelenen maç sayılmaz");
-  assert.equal(v.rows.find((r) => r.player === "Bora").avgWeek, 9 / 2);
+  assert.equal(v.rows.find((r) => r.player === "Bora").avgWeek, 9, "15. tur: yalnız oynadığı 1. hafta");
   assert.equal(S.standingsDetail(m, t.rows.find((r) => r.player === "Batuhan")).avg, bat.avgWeek);
   const c = S.compareDetail(m, "Batuhan", "Bora", NOW);
-  assert.deepEqual([c.card.find((r) => r.key === "avgWeek").a, c.card.find((r) => r.key === "avgWeek").b], [bat.avgWeek, 9 / 2]);
+  assert.deepEqual([c.card.find((r) => r.key === "avgWeek").a, c.card.find((r) => r.key === "avgWeek").b], [bat.avgWeek, 9]);
   const heat = S.seasonHeat(m, NOW);
   assert.deepEqual(heat.weeks.map((w) => [w.week, w.final]), [[3, true], [2, false], [1, true]]);
   assert.equal(heat.max, 27, "ölçek bitmiş haftalardan");
+});
+
+// ---------- 15. tur: seyrek veri (oyuncuların çoğu haftaların azında oynadı) ----------
+function sparse() {
+  const full = (h, a) => at([...Array(MATCHES_PER_WEEK).keys()].map((i) => [i, [h, a]]));
+  return mk({
+    kickoffs: { "1:0": "2026-08-10T17:00:00Z", "2:0": "2026-08-17T17:00:00Z", "3:0": "2026-08-24T17:00:00Z", "4:0": "2026-08-31T17:00:00Z" },
+    results: { 1: full(1, 0), 2: full(1, 0), 3: full(1, 0) },          // 4. hafta kapandı, sonucu yok
+    preds: {
+      Batuhan: { 1: full(1, 0), 2: full(0, 1), 3: full(2, 0) },        // 27 · 0 (oynadı!) · 9
+      Bora: { 2: full(2, 0), 4: full(1, 0) },                          // — · 9 · —
+      Samet: { 1: full(2, 0) },                                        // 9 · — · —
+      Ahmet: { 2: at([[0, [1, null]]]) },                              // yarım tahmin: oynamadı
+      Emre: { 2: full(0, 2) },
+    },
+  });
+}
+
+test("seyrek veri: oynamadığı hafta 0 değil 'oynamadı'; toplam ve sıra aynı, ort oynadığı haftaya", () => {
+  const m = sparse();
+  const heat = S.seasonHeat(m, NOW);
+  const w2 = heat.weeks.find((w) => w.week === 2);
+  assert.deepEqual(w2.cells.filter((c) => c.joined).map((c) => [c.player, c.points]), [["Batuhan", 0], ["Bora", 9], ["Emre", 0]]);
+  assert.equal(w2.avg, 3);
+  const tot = S.weekMatrix(m, 2, NOW).totals;
+  assert.deepEqual(tot.filter((t) => t.joined).map((t) => t.player), ["Batuhan", "Bora", "Emre"], "yarım tahmin oynamış saymaz");
+  const t = seasonTable(m), v = S.standingsView(m, t, "puan");
+  assert.deepEqual(v.rows.map((r) => [r.player, r.total, r.rank]), t.rows.map((r) => [r.player, r.total, r.rank]));
+  const row = (p) => v.rows.find((r) => r.player === p);
+  assert.deepEqual([row("Batuhan").avgWeek, row("Bora").avgWeek, row("Furkan").avgWeek], [12, 9, null]);
+  assert.equal(S.standingsDetail(m, t.rows.find((r) => r.player === "Furkan")).best, null);
+});
+
+test("seyrek veri: düello ve kafa kafaya yalnız ortak haftalar; puan farkı toplam kalır; ortak hafta yoksa boş", () => {
+  const m = sparse();
+  const c = S.compareDetail(m, "Batuhan", "Bora", NOW);
+  assert.deepEqual(c.duel.weeks.map((w) => w.week), [2]);
+  assert.deepEqual([c.duel.won, c.duel.drawn, c.duel.lost, c.duel.common], [0, 0, 1, 1]);
+  assert.equal(c.gap.series.at(-1).diff, 36 - 9);
+  const none = S.compareDetail(m, "Bora", "Samet", NOW);
+  assert.deepEqual([none.duel.common, none.duel.weeks, none.duel.maxAbs, none.same.common], [0, [], 0, 0]);
+  assert.equal(headToHead(m, "Bora", "Samet").weeks.length, 3, "scoring.headToHead (bütün haftalar) değişmedi");
+  const pm = S.pairMatrix(m), ix = (p) => PLAYERS.indexOf(p);
+  assert.deepEqual([pm.matrix[ix("Batuhan")][ix("Bora")], pm.matrix[ix("Bora")][ix("Batuhan")], pm.common[ix("Bora")][ix("Samet")]], [0, 1, 0]);
+});
+
+test("Kimse bilemedi: Rekorlar ve Haftalar aynı kural (en az 3 tahminci)", () => {
+  const m = mk({
+    kickoffs: { "1:0": "2026-08-10T17:00:00Z" },
+    results: { 1: at([[0, [1, 0]], [1, [1, 0]], [2, [0, 1]]]) },
+    preds: {
+      Batuhan: { 1: at([[0, [0, 1]], [1, [0, 1]], [2, [0, 1]]]) },
+      Bora: { 1: at([[0, [0, 0]], [1, [0, 0]], [2, [0, 2]]]) },
+      Samet: { 1: at([[0, [0, 2]], [2, [1, 2]]]) },                    // 1. maçta yalnız 2 tahminci
+    },
+  });
+  const r = S.records(m);
+  assert.deepEqual(r.nobodyKnew.map((x) => x.idx), [0]);
+  assert.deepEqual(r.everyoneKnew.map((x) => x.idx), [2]);
+  assert.deepEqual(S.weekMatrix(m, 1, NOW).summary.nobodyKnew.map((x) => x.idx), [0]);
+});
+
+test("1 · X · 2 yüzdeleri 100'e tamamlanır", () => {
+  for (const c of [[5, 5, 2], [5, 5, 3], [1, 1, 1], [14, 14, 6]]) assert.equal(S.percents(c).reduce((a, b) => a + b, 0), 100);
 });

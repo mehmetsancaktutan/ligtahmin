@@ -105,6 +105,11 @@ test("paylaş kartı: karne en fazla 5 kutu, devre şampiyonu dondurulmuş ilk y
   assert.equal(year.boxes[0].text, `${row.rank}.`);
   const gap = oneAboveGap(seasonTable(a).rows, "Batuhan");
   assert.equal(year.boxes[2].text, gap ? (gap.gap ? `−${gap.gap}` : "0") : "1.");
+  // hedef oynanmamış bütün haftalara bölünür (sabit 17 değil)
+  const st = seasonTable(a);
+  const back = PLAYERS.map((p) => ({ p, gap: oneAboveGap(st.rows, p) })).find((x) => x.gap?.gap > 0);
+  const per = (back.gap.gap / Math.max(1, 34 - st.weeks.length)).toFixed(1).replace(".", ",");
+  assert.ok(yearCardSpec(a, back.p, ARA).boxes[2].sub.endsWith(`haftada +${per}`));
 });
 
 test("sezon tahmini sayacı: tam girilen soru sayısı (düşen sayısı ayardan)", async () => {

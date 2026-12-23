@@ -107,7 +107,7 @@ test("records: boş modelde çökmez, hepsi boş", () => {
   assert.equal(r.mostExactMatch, null);
   assert.equal(r.longestLead, null);
   assert.deepEqual(r.everyoneKnew, []);
-  assert.deepEqual(seasonRace(mk()), { weeks: [], series: PLAYERS.map((p, k) => ({ player: p, id: k + 1, weekly: [], cumulative: [], rank: [], exact: [], played: [] })) });
+  assert.deepEqual(seasonRace(mk()), { weeks: [], series: PLAYERS.map((p, k) => ({ player: p, id: k + 1, weekly: [], cumulative: [], rank: [], exact: [], played: [], joined: [] })) });
 });
 
 // ---------- oyuncu profili ----------
@@ -303,7 +303,7 @@ for (const [name, build] of [["demo", demoModel], ["demo + çarpanlar", demoWith
     for (const e of r.highestWeek.entries) assert.equal(season.rows.find((x) => x.player === e.player).weekly[e.week], maxWeek);
     const streaks = PLAYERS.map((p) => playerStats(m, p, NOW).streak);
     assert.equal(r.longestStreak.length, Math.max(...streaks));
-    for (const x of [...r.everyoneKnew, ...r.nobodyKnew]) assert.ok(x.predictors >= 5);
+    for (const x of [...r.everyoneKnew, ...r.nobodyKnew]) assert.ok(x.predictors >= 3);   // 15. tur: eşik 5 → 3 (4 kişilik haftalarda kart donuyordu)
     // hafta birincilikleri: özetlerdeki birinciler = seasonTable.weeksWon
     const won = Object.fromEntries(PLAYERS.map((p) => [p, 0]));
     for (const w of resolvedWeeks(m)) {

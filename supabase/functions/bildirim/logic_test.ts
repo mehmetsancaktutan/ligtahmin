@@ -83,6 +83,7 @@ const PLAYERS: PlayerRow[] = [
 
 // 2026-12-12 15:00 UTC = 18:00 İstanbul
 const NOW = "2026-12-12T15:00:00Z";
+const NOW3 = "2026-12-12T14:00:00Z";   // kapanıştan (19:00 İstanbul) 2 saat önce: 3 saatlik kademe
 const fx = (week: number, idx: number, kickoff: string | null): FixtureRow =>
   ({ week, idx, home: `H${week}-${idx}`, away: `A${week}-${idx}`, kickoff });
 
@@ -102,11 +103,11 @@ Deno.test("saat: İstanbul UTC+3, Türkçe ek", () => {
   eq(istanbulHMAt("2026-12-12T10:00:00Z"), "13:00'te"); // on üç-te
 });
 
-Deno.test("tekrar anahtarları: hatirlat:<user>:<hafta>:<24|2|son>, sonuc:<hafta>, program:<hafta>", () => {
+Deno.test("tekrar anahtarları: hatirlat:<user>:<hafta>:<24|3|son>, sonuc:<hafta>, program:<hafta>", () => {
   eq(resultKey(15), "sonuc:15");
   eq(programKey(17), "program:17");
   eq(reminderKey("u1", 15, "24"), "hatirlat:u1:15:24");
-  eq(reminderKey("u1", 15, "2"), "hatirlat:u1:15:2");
+  eq(reminderKey("u1", 15, "3"), "hatirlat:u1:15:3");
   eq(reminderKey("u1", 15, "son"), "hatirlat:u1:15:son");
 });
 
@@ -200,33 +201,34 @@ Deno.test("kapanıp damgalanan hafta: ilk maç sonradan ertelense de kapalı kal
   eq(weekCloseMs(16, partial, null), Date.parse("2026-12-19T15:00:00Z"));
 });
 
-Deno.test("kademeler: 24 sa / 2 sa / 30 dk; 24 ve 2 sessiz saate denk gelirse sessiz saatten hemen önce; son çağrı sessiz saatte de", () => {
+Deno.test("kademeler: 24 sa / 3 sa / 1 sa; 24 ve 3 sessiz saate denk gelirse sessiz saatten hemen önce; son çağrı sessiz saatte de", () => {
   const close = Date.parse("2026-12-12T16:00:00Z");   // 19:00 İstanbul
   eq(tierStartMs(close, "24"), Date.parse("2026-12-11T16:00:00Z"));
-  eq(tierStartMs(close, "2"), Date.parse("2026-12-12T14:00:00Z"));
-  eq(tierStartMs(close, "son"), Date.parse("2026-12-12T15:30:00Z"));
+  eq(tierStartMs(close, "3"), Date.parse("2026-12-12T13:00:00Z"));
+  eq(tierStartMs(close, "son"), Date.parse("2026-12-12T15:00:00Z"));
   eq(currentTier(close, Date.parse("2026-12-11T15:59:00Z")), null);
   eq(currentTier(close, Date.parse("2026-12-11T16:00:00Z")), "24");
-  eq(currentTier(close, Date.parse("2026-12-12T14:00:00Z")), "2");
-  eq(currentTier(close, Date.parse("2026-12-12T15:30:00Z")), "son");
+  eq(currentTier(close, Date.parse("2026-12-12T13:00:00Z")), "3");
+  eq(currentTier(close, Date.parse("2026-12-12T14:59:00Z")), "3");
+  eq(currentTier(close, Date.parse("2026-12-12T15:00:00Z")), "son");
   eq(currentTier(close, close), null, "kapandı");
-  // gece kapanış (00:30 İstanbul = 21:30 UTC): 2 saatlik (22:30) sessiz değil; 24 saatlik (dün 00:30) sessiz → önceki gün 22:50
+  // gece kapanış (00:30 İstanbul = 21:30 UTC): 3 saatlik (21:30) sessiz değil; 24 saatlik (dün 00:30) sessiz → önceki gün 22:50
   const night = Date.parse("2026-12-12T21:30:00Z");
-  eq(tierStartMs(night, "2"), Date.parse("2026-12-12T19:30:00Z"));
+  eq(tierStartMs(night, "3"), Date.parse("2026-12-12T18:30:00Z"));
   eq(tierStartMs(night, "24"), Date.parse("2026-12-11T19:50:00Z"), "22:50 İstanbul");
-  eq(tierStartMs(night, "son"), Date.parse("2026-12-12T21:00:00Z"), "son çağrı 00:00'da, sessiz saatte de");
-  // sabah kapanış (10:30 İstanbul = 07:30 UTC): 2 saatlik 08:30 sessiz → önceki gece 22:50
+  eq(tierStartMs(night, "son"), Date.parse("2026-12-12T20:30:00Z"), "son çağrı 23:30'da, sessiz saatte de");
+  // sabah kapanış (10:30 İstanbul = 07:30 UTC): 3 saatlik 07:30 sessiz → önceki gece 22:50
   const morning = Date.parse("2026-12-13T07:30:00Z");
-  eq(tierStartMs(morning, "2"), Date.parse("2026-12-12T19:50:00Z"));
+  eq(tierStartMs(morning, "3"), Date.parse("2026-12-12T19:50:00Z"));
   eq(tierStartMs(morning, "24"), Date.parse("2026-12-12T07:30:00Z"));
-  eq(currentTier(morning, Date.parse("2026-12-12T19:50:00Z")), "2", "22:50'de 2 saatlik kademe başladı");
+  eq(currentTier(morning, Date.parse("2026-12-12T19:50:00Z")), "3", "22:50'de 3 saatlik kademe başladı");
   eq(closeWhen(close, Date.parse("2026-12-12T10:00:00Z")), "19:00'da");
   eq(closeWhen(close, Date.parse("2026-12-11T16:00:00Z")), "yarın 19:00'da");
   eq(closeWhen(close, Date.parse("2026-12-09T16:00:00Z")), "Cumartesi 19:00'da");
 });
 
-Deno.test("hatırlatma hedefleri: 2 saatlik kademe — eksik tahmin ya da joker; metin, anahtar, tercih, abonelik", () => {
-  // NOW 18:00 İstanbul; hafta 19:00'da kapanıyor (ilk maç 20:00), kalanlar yarın
+Deno.test("hatırlatma hedefleri: 3 saatlik kademe — eksik tahmin ya da joker; metin, anahtar, tercih, abonelik", () => {
+  // NOW3 17:00 İstanbul; hafta 19:00'da kapanıyor (ilk maç 20:00), kalanlar yarın
   const fixtures = wk(15, "2026-12-12T17:00:00Z", "2026-12-13T13:00:00Z", "2026-12-13T16:00:00Z", "2026-12-14T17:00:00Z");
   const weeks = [{ week: 15, deadline: null }];
   const full = (player_id: number, idx: number): PredictionRow => ({ player_id, week: 15, idx, home: 1, away: 0 });
@@ -239,23 +241,23 @@ Deno.test("hatırlatma hedefleri: 2 saatlik kademe — eksik tahmin ya da joker;
   ];
   const prefs = [{ user_id: "u6", reminders: false }];
   const t = reminderTargets({
-    now: NOW, players: PLAYERS, weeks, fixtures, results: [], predictions, prefs, sentKeys: [reminderKey("u7", 15, "2")],
+    now: NOW3, players: PLAYERS, weeks, fixtures, results: [], predictions, prefs, sentKeys: [reminderKey("u7", 15, "3")],
   });
   eq(t.map((x) => [x.userId, x.tier, x.missing, x.payload.body]), [
-    ["u1", "2", 4, "Tahminler 19:00'da kapanıyor · 4 maç eksik"],
-    ["u3", "2", 3, "Tahminler 19:00'da kapanıyor · 3 maç eksik"],
-    ["u5", "2", 1, "Tahminler 19:00'da kapanıyor · 1 maç eksik"],
+    ["u1", "3", 4, "Tahminler 19:00'da kapanıyor · 4 maç eksik"],
+    ["u3", "3", 3, "Tahminler 19:00'da kapanıyor · 3 maç eksik"],
+    ["u5", "3", 1, "Tahminler 19:00'da kapanıyor · 1 maç eksik"],
   ]);
-  eq(t[0].key, "hatirlat:u1:15:2");
+  eq(t[0].key, "hatirlat:u1:15:3");
   eq(t[0].closeAt, "2026-12-12T16:00:00.000Z");
   eq(t[0].payload.title, "Tahmin hatırlatma");
   eq(t[0].payload.url, "./?hafta=15");
   eq(t[0].payload.tag, "hatirlat-15");
   // yalnız aboneliği olanlar
-  eq(reminderTargets({ now: NOW, players: PLAYERS, weeks, fixtures, results: [], predictions, prefs, userIds: ["u3"] }).map((x) => x.userId), ["u3"]);
+  eq(reminderTargets({ now: NOW3, players: PLAYERS, weeks, fixtures, results: [], predictions, prefs, userIds: ["u3"] }).map((x) => x.userId), ["u3"]);
   // sonucu girilen ve ertelenen maç eksik sayılmaz
   const r = reminderTargets({
-    now: NOW, players: PLAYERS.slice(4, 5), weeks, fixtures: [...fixtures.slice(0, 3), { ...fixtures[3], status: "PST" }],
+    now: NOW3, players: PLAYERS.slice(4, 5), weeks, fixtures: [...fixtures.slice(0, 3), { ...fixtures[3], status: "PST" }],
     results: [], predictions, prefs: [],
   });
   eq(r.length, 0, "Rıdvan'ın tek eksiği ertelendi");
@@ -280,7 +282,7 @@ Deno.test("hatırlatma: 24 saatlik kademe yalnız o hafta hiç tahmini olmayana;
   eq(son[0].payload.title, "Son çağrı");
   eq(son[1].payload.body, "Son çağrı · tahminler 19:00'da kapanıyor · 1 maç eksik");
   eq(son[0].key, "hatirlat:u1:16:son");
-  // her kademe bir kez: gönderilmiş kademe tekrar çıkmaz; son çağrı başladıysa 2 saatlik artık gönderilmez
+  // her kademe bir kez: gönderilmiş kademe tekrar çıkmaz; son çağrı başladıysa 3 saatlik artık gönderilmez
   eq(reminderTargets({
     now: "2026-12-13T15:40:00Z", players: PLAYERS.slice(0, 1), weeks, fixtures, results: [], predictions, prefs: [],
     sentKeys: ["hatirlat:u1:16:son"],
@@ -289,7 +291,7 @@ Deno.test("hatırlatma: 24 saatlik kademe yalnız o hafta hiç tahmini olmayana;
   // tentatif hafta da kapanışına göre hatırlatılır
   const tent = wk(17, "2027-01-17T12:00:00Z").map((x) => ({ ...x, kickoff_tentative: true }));
   eq(reminderTargets({ now: "2027-01-15T14:30:00Z", players: PLAYERS.slice(0, 1), weeks: [{ week: 17, deadline: null }], fixtures: tent, results: [], predictions: [], prefs: [] })
-    .map((x) => [x.tier, x.payload.body]), [["2", "Tahminler 19:00'da kapanıyor · 1 maç eksik"]]);
+    .map((x) => [x.tier, x.payload.body]), [["3", "Tahminler 19:00'da kapanıyor · 1 maç eksik"]]);
 });
 
 Deno.test("hatırlatma yaşam süresi: kapanışa kadar (60 sn – 24 sa)", () => {
@@ -439,14 +441,14 @@ Deno.test("hatırlatma: kurallar haftasında jokeri seçilmemişse metne 'jokeri
   const players = PLAYERS.slice(0, 3);
   const jokers: JokerRow[] = [{ player_id: 2, week: 16, idx: 1 }];
   const full: PredictionRow[] = [0, 1].map((idx) => ({ player_id: 3, week: 16, idx, home: 1, away: 1 }));
-  const t = reminderTargets({ now: NOW, players, weeks, fixtures, results: [], predictions: full, prefs: [], jokers, rulesFromWeek: 16 });
+  const t = reminderTargets({ now: NOW3, players, weeks, fixtures, results: [], predictions: full, prefs: [], jokers, rulesFromWeek: 16 });
   eq(t.map((x) => x.payload.body), [
     "Tahminler 19:00'da kapanıyor · 2 maç eksik · jokerini seçmedin",
     "Tahminler 19:00'da kapanıyor · 2 maç eksik",
     "Tahminler 19:00'da kapanıyor · jokerini seçmedin",
   ]);
   // kurallar öncesi hafta ya da joker bilgisi yoksa not yok (tahmini tam olana hiç gitmez)
-  const before = reminderTargets({ now: NOW, players, weeks, fixtures, results: [], predictions: full, prefs: [], jokers, rulesFromWeek: 17 });
+  const before = reminderTargets({ now: NOW3, players, weeks, fixtures, results: [], predictions: full, prefs: [], jokers, rulesFromWeek: 17 });
   eq(before.map((x) => x.userId), ["u1", "u2"]);
   ok(before.every((x) => !x.payload.body.includes("joker")));
   eq(reminderText("19:00'da", 1, true), "Tahminler 19:00'da kapanıyor · 1 maç eksik · jokerini seçmedin");
@@ -465,7 +467,7 @@ Deno.test("hatırlatma (10. tur): derbi olmayan açık maç yoksa 'jokerini seç
   const weeks = [{ week: 23, deadline: null }];
   const players = PLAYERS.slice(2, 3);   // Furkan: iki tahmini de tam, jokeri yok
   const full: PredictionRow[] = [0, 1].map((idx) => ({ player_id: 3, week: 23, idx, home: 1, away: 1 }));
-  const base = { now: NOW, players, weeks, predictions: full, prefs: [], jokers: [] as JokerRow[], rulesFromWeek: 16 };
+  const base = { now: NOW3, players, weeks, predictions: full, prefs: [], jokers: [] as JokerRow[], rulesFromWeek: 16 };
   // ikisi de açık: joker notu gider
   eq(reminderTargets({ ...base, fixtures, results: [] }).map((x) => x.payload.body), ["Tahminler 19:00'da kapanıyor · jokerini seçmedin"]);
   // normal maçın sonucu girildi, yalnız derbi açık: joker konacak maç yok → hatırlatma yok
@@ -593,19 +595,19 @@ Deno.test("kademeler mac kipinde: kapanış grubu başına; '24' haftada bir; ek
     ["u1", "24", 4, "hatirlat:u1:17:24", "İlk maç yarın 19:30'da kapanıyor · 4 maç eksik"],
   ]);
 
-  // Cuma 18:00: ilk grubun (Cuma 19:30) 2 saatlik kademesi — yalnız Cuma maçı eksik olanlar (Bora girmiş)
+  // Cuma 18:00: ilk grubun (Cuma 19:30) 3 saatlik kademesi — yalnız Cuma maçı eksik olanlar (Bora girmiş)
   const a = reminderTargets({ ...base, now: "2027-01-15T15:00:00Z", predictions });
   eq(a.map((x) => [x.userId, x.tier, x.missing, x.payload.body]), [
-    ["u1", "2", 1, "GS–FB 19:30'da kapanıyor"],
-    ["u3", "2", 1, "GS–FB 19:30'da kapanıyor"],
+    ["u1", "3", 1, "GS–FB 19:30'da kapanıyor"],
+    ["u3", "3", 1, "GS–FB 19:30'da kapanıyor"],
   ]);
   const friMin = Math.floor(Date.parse("2027-01-15T16:30:00Z") / 60_000);
-  eq(a[0].key, `hatirlat:u1:17:2:${friMin}`);
+  eq(a[0].key, `hatirlat:u1:17:3:${friMin}`);
   eq(a[0].closeAt, "2027-01-15T16:30:00.000Z");
 
   // Cumartesi 15:10: Cuma grubunun BÜTÜN anahtarları gönderilmiş olsa da Cumartesi grubu (15:30) ayrı hatırlatılır (son çağrı);
   // Cuma maçı kilitli: eksik sayılmaz; Furkan Cumartesi'leri girdiği için çıkmaz
-  const sentFri = ["u1", "u2", "u3"].flatMap((u) => [reminderKey(u, 17, "24"), slotKey(u, 17, "2", Date.parse("2027-01-15T16:30:00Z")),
+  const sentFri = ["u1", "u2", "u3"].flatMap((u) => [reminderKey(u, 17, "24"), slotKey(u, 17, "3", Date.parse("2027-01-15T16:30:00Z")),
     slotKey(u, 17, "son", Date.parse("2027-01-15T16:30:00Z"))]);
   const b = reminderTargets({ ...base, now: "2027-01-16T12:10:00Z", predictions, sentKeys: sentFri });
   eq(b.map((x) => [x.userId, x.tier, x.missing, x.payload.title, x.payload.body]), [
@@ -638,10 +640,10 @@ Deno.test("kademeler mac kipinde: kapanış grubu başına; '24' haftada bir; ek
   eq(reminderWeeks({ now: "2027-01-17T16:40:00Z", weeks, fixtures, results: [], closeRule: MAC30 }), [], "hepsi kapandı");
   // hafta kipi × dakika: kademe kapanışa göre kayar
   const h0 = reminderWeeks({ now: "2027-01-15T15:00:00Z", weeks, fixtures, closeRule: { mode: "hafta", beforeMin: 0 } });
-  eq(h0.map((w) => [w.week, w.tier, w.closeMs]), [[17, "2", Date.parse("2027-01-15T17:00:00Z")]]);
+  eq(h0.map((w) => [w.week, w.tier, w.closeMs]), [[17, "3", Date.parse("2027-01-15T17:00:00Z")]]);
   const h180 = reminderWeeks({ now: "2027-01-15T13:40:00Z", weeks, fixtures, closeRule: { mode: "hafta", beforeMin: 180 } });
   eq(h180.map((w) => [w.tier, w.closeMs]), [["son", Date.parse("2027-01-15T14:00:00Z")]]);
-  eq(macReminderText("19:00'da", "2", 3, false), "3 maç 19:00'da kapanıyor");
+  eq(macReminderText("19:00'da", "3", 3, false), "3 maç 19:00'da kapanıyor");
 });
 
 Deno.test("program bildirimi mac kipinde: 'her maç 30 dk önce kapanıyor'; kapanış ilk maçın kapanışı", () => {
@@ -710,12 +712,12 @@ Deno.test("geç son saat (hafta kipi): ilk maçlar kendi saatinde kapanır, her 
   }
   eq(log, [
     "14T17:00 24 İlk maç yarın 20:00'de kapanıyor · 3 maç eksik",
-    "15T15:00 2 H17-0–A17-0 20:00'de kapanıyor",
-    "15T16:30 son Son çağrı · H17-0–A17-0 20:00'de kapanıyor",
-    "16T11:00 2 H17-1–A17-1 16:00'da kapanıyor",
-    "16T12:30 son Son çağrı · H17-1–A17-1 16:00'da kapanıyor",
-    "17T14:00 2 H17-2–A17-2 19:00'da kapanıyor",
-    "17T15:30 son Son çağrı · H17-2–A17-2 19:00'da kapanıyor",
+    "15T14:00 3 H17-0–A17-0 20:00'de kapanıyor",
+    "15T16:00 son Son çağrı · H17-0–A17-0 20:00'de kapanıyor",
+    "16T10:00 3 H17-1–A17-1 16:00'da kapanıyor",
+    "16T12:00 son Son çağrı · H17-1–A17-1 16:00'da kapanıyor",
+    "17T13:00 3 H17-2–A17-2 19:00'da kapanıyor",
+    "17T15:00 son Son çağrı · H17-2–A17-2 19:00'da kapanıyor",
   ]);
   // erken son saat: hafta tek seferde kapanır, eski metin
   eq(reminderTargets({ ...base, now: "2027-01-15T13:30:00Z", weeks: [{ week: 17, deadline: "2027-01-15T15:00:00Z" }] }).map((x) => x.payload.body),
@@ -727,7 +729,7 @@ Deno.test("geç son saatli haftada başlamış ve tek başına kapatılmış ma�
   f[2] = { ...f[2], locked_at: "2027-01-15T10:00:00Z" };
   const t = reminderTargets({ now: "2027-01-16T10:30:00Z", players: PLAYERS.slice(0, 1), weeks: [{ week: 17, deadline: "2027-01-16T12:00:00Z" }], fixtures: f,
     results: [], predictions: [], prefs: [] });
-  eq(t.map((x) => [x.tier, x.missing, x.payload.body]), [["2", 1, "H17-1–A17-1 15:00'te kapanıyor"]]);
+  eq(t.map((x) => [x.tier, x.missing, x.payload.body]), [["3", 1, "H17-1–A17-1 15:00'te kapanıyor"]]);
 });
 
 Deno.test("yönelme eki: 21:30'a, 20:00'ye, 19:45'e", () => {

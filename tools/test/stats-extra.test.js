@@ -3,9 +3,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   monthlyMVP, jokerStats, derbyRecord, pairMatrix, robotBaseline, accuracyTrend, pointsDistribution, homeAwayBias,
-  istanbulMonth,
+  istanbulMonth, playedWeek,
 } from "../../js/stats.js";
-import { seasonTable, headToHead, resolvedWeeks } from "../../js/scoring.js";
+import { seasonTable, resolvedWeeks } from "../../js/scoring.js";
 import { FIXTURES, PLAYERS } from "../../js/data.js";
 import { dict } from "../../js/util.js";
 import { mk, demoModel, demoWithRules } from "./stats-helpers.js";
@@ -104,17 +104,19 @@ test("derbyRecord: derbilerde maç başı puan, tam skor, çarpanlı ve taban pu
 });
 
 test("pairMatrix: satır oyuncusu sütun oyuncusunu kaç hafta geçti", () => {
-  const { players, weeks, matrix } = pairMatrix(mk(REC));
+  const { players, weeks, matrix, common } = pairMatrix(mk(REC));
   assert.deepEqual(players, PLAYERS);
   assert.equal(weeks, 2);
   const ix = (p) => PLAYERS.indexOf(p);
   // hafta puanları: 1) B9 Bo2 F3 A2 R4 E0 S1 · 2) B1 Bo0 F0 A0 R0 E3 S0
-  assert.equal(matrix[ix("Batuhan")][ix("Emre")], 1);
+  // 15. tur: yalnız ikisinin de oynadığı haftalar. Emre 1., Samet 2. hafta oynamadı.
+  assert.equal(matrix[ix("Batuhan")][ix("Emre")], 0);
   assert.equal(matrix[ix("Emre")][ix("Batuhan")], 1);
   assert.equal(matrix[ix("Batuhan")][ix("Bora")], 2);
   assert.equal(matrix[ix("Bora")][ix("Ahmet")], 0);
   assert.equal(matrix[ix("Ahmet")][ix("Bora")], 0);
-  assert.equal(matrix[ix("Samet")][ix("Emre")], 1);
+  assert.equal(matrix[ix("Samet")][ix("Emre")], 0);
+  assert.deepEqual([common[ix("Samet")][ix("Emre")], common[ix("Batuhan")][ix("Emre")], common[ix("Batuhan")][ix("Bora")]], [0, 1, 2]);
   for (let i = 0; i < 7; i++) assert.equal(matrix[i][i], null);
 });
 
@@ -201,12 +203,14 @@ for (const [name, build] of [["demo", demoModel], ["demo + çarpanlar", demoWith
       const d = derbyRecord(m, p);
       assert.ok(d.derbies >= 4 && d.played <= d.derbies);
     }
-    const { matrix } = pairMatrix(m);
+    const { matrix, common } = pairMatrix(m);
     for (let a = 0; a < 7; a++) {
       for (let b = a + 1; b < 7; b++) {
-        const h = headToHead(m, PLAYERS[a], PLAYERS[b]);
-        assert.equal(matrix[a][b], h.winsA);
-        assert.equal(matrix[b][a], h.winsB);
+        const ra = season.rows.find((r) => r.player === PLAYERS[a]).weekly, rb = season.rows.find((r) => r.player === PLAYERS[b]).weekly;
+        const both = season.weeks.filter((w) => playedWeek(m, PLAYERS[a], w) && playedWeek(m, PLAYERS[b], w));
+        assert.equal(common[a][b], both.length);
+        assert.equal(matrix[a][b], both.filter((w) => ra[w] > rb[w]).length);
+        assert.equal(matrix[b][a], both.filter((w) => rb[w] > ra[w]).length);
       }
     }
     const robot = robotBaseline(m);

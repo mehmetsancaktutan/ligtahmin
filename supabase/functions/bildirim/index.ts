@@ -1,9 +1,9 @@
 // Edge Function "bildirim" (verify_jwt = false; yetkiyi kendisi denetler).
 //
-//   POST {job:"cron"}  + x-cron-token: <app_secrets.cron_token>   → hatırlatma (haftanın kapanışına göre 24 sa / 2 sa / son çağrı)
+//   POST {job:"cron"}  + x-cron-token: <app_secrets.cron_token>   → hatırlatma (haftanın kapanışına göre 24 sa / 3 sa / 1 sa son çağrı)
 //                                                                   + admin yeniden açtı (14. iş) + program + hafta sonucu + sezon tahmini bildirimleri
 //                                                                   (sessiz saatte 23–09 program, hafta sonucu ve sezon bekler;
-//                                                                   24 sa ve 2 sa hatırlatma sessiz saatten önceye alınır)
+//                                                                   24 sa ve 3 sa hatırlatma sessiz saatten önceye alınır)
 //   POST {job:"test"}  + Authorization: Bearer <kullanıcı JWT>     → yalnız o kullanıcıya deneme bildirimi
 //
 // Sırlar: service role anahtarı ortamdan (SUPABASE_SECRET_KEYS 'default', yoksa SUPABASE_SERVICE_ROLE_KEY).
@@ -258,7 +258,7 @@ async function runCron(db: SupabaseClient, send: Sender) {
   // joker/derbi çarpanlarının başladığı hafta (satır yoksa kurallar kapalı: logic.ts 99 sayar)
   const rulesFromWeek = Number(setting("rules_from_week") ?? NaN);
 
-  // (1) Hatırlatma: haftanın kapanışına göre kademe başına (24 sa / 2 sa / son çağrı) kullanıcı başına bir kez.
+  // (1) Hatırlatma: haftanın kapanışına göre kademe başına (24 sa / 3 sa / 1 sa son çağrı) kullanıcı başına bir kez.
   //     Sessiz saatte 24 ve 2 saatlik kademe gönderilmez (logic.ts kademeyi sessiz saatten önceye alır); son çağrı gider.
   const targets = reminderTargets({
     now, players, weeks, fixtures, results, predictions, prefs, userIds: subsByUser.keys(), jokers, rulesFromWeek, teams, closeRule,

@@ -15,13 +15,13 @@
 import { PLAYERS, WEEKS, MATCHES_PER_WEEK, CLUBS, isWeek, isIdx } from "./data.js";
 import {
   isComplete, pointsFor, multiplier, weekTable, resolvedWeeks, isDerbyMatch, rulesActive, fixtureTeams, jokerOf,
-  seasonTable, headToHead,
+  seasonTable,
 } from "./scoring.js";
 import { weekVisible, closeRule, isLocked } from "./lock.js";
 import { isByAdmin } from "./store.js";
 import { compareNames, dict } from "./util.js";
 import {
-  chronoMatches, predOf, ptsAt, ratio, longestStreak, scoredFor, mixOf, favoriteScores, teamTable, weekDone, doneAvg,
+  chronoMatches, predOf, ptsAt, ratio, longestStreak, scoredFor, mixOf, favoriteScores, teamTable, weekDone, doneAvg, playedWeek, nobodyKnewIt,
 } from "./stats-core.js";
 import { jokerStats, derbyRecord } from "./stats-extra.js";
 
@@ -104,7 +104,7 @@ function matchInfo(model, week, idx) {
  *           predictors, known, exact,
  *           cells: [{player, pred: {home, away}|null, text: "2-1"|"—", kind, mark: "★"|"✓"|"✕"|"—"|"", points: number|null,
  *                    joker: boolean, mult: number}]}],      cells PLAYERS sırasıyla (sütunlar)
- *   totals: [{player, points, exact, outcome, wrong, played, missed, rank, joker: idx|null}],   PLAYERS sırasıyla (alt satır;
+ *   totals: [{player, joined: boolean (o hafta en az bir tam tahmini var; yoksa arayüz "—", sırasız), points, exact, outcome, wrong, played, missed, rank, joker: idx|null}],   PLAYERS sırasıyla (alt satır;
  *            joker etkin olan: derbideki eski kayıt null)
  *   summary: {winners: string[], winnerPoints: number,
  *             mostKnown: null | {idx, label, known, exact, predictors},
@@ -112,7 +112,7 @@ function matchInfo(model, week, idx) {
  * }}
  *   kind: sonuç yoksa null; sonuç var tahmin yok/yarımsa "none" (0 puan, soluk). joker hücresi: joker=true, "×{mult}".
  *   winners: en yüksek puanı (> 0) alanlar (weeksWon kuralı). mostKnown: tarafı en çok kişinin bildiği maç (eşitlikte daha çok
- *   tam skor, sonra sıra). nobodyKnew: sonucu girilmiş, tahmin eden olup hiçbirinin tarafı bilemediği maçlar.
+ *   tam skor, sonra sıra). nobodyKnew: sonucu girilmiş, en az 3 kişinin tahmin edip hiçbirinin tarafı bilemediği maçlar (Rekorlar ile aynı kural).
  */
 export function weekMatrix(model, week, now = Date.now()) {
   if (!isWeek(week) || !weekVisible(model, week, now)) return null;
@@ -137,7 +137,7 @@ export function weekMatrix(model, week, now = Date.now()) {
   const totals = PLAYERS.map((p) => {
     const r = byPlayer.get(p);
     return {
-      player: p, points: r.points, exact: r.exact, outcome: r.outcome, wrong: r.wrong, played: r.played,
+      player: p, joined: playedWeek(model, p, week), points: r.points, exact: r.exact, outcome: r.outcome, wrong: r.wrong, played: r.played,
       missed: missed.get(p), rank: r.rank, joker: active ? effectiveJoker(model, p, week) : null,
     };
   });
@@ -160,7 +160,7 @@ export function weekMatrix(model, week, now = Date.now()) {
       mostKnown: mostKnown
         ? { idx: mostKnown.idx, label: mostKnown.label, known: mostKnown.known, exact: mostKnown.exact, predictors: mostKnown.predictors }
         : null,
-      nobodyKnew: rows.filter((r) => r.actual && r.predictors > 0 && r.known === 0)
+      nobodyKnew: rows.filter((r) => r.actual && nobodyKnewIt(r))
         .map((r) => ({ idx: r.idx, label: r.label, predictors: r.predictors })),
     },
   };
@@ -184,10 +184,10 @@ export function matchPicks(model, week, idx, now = Date.now(), viewer = null) {
 /**
  * Sezon ısı tablosu (Puan > Haftalar üstü). Yalnız kapanmış ve en az bir sonucu girilmiş haftalar; en yeni üstte.
  * @returns {{players: string[],
- *   weeks: [{week, resolved, final, top: number, winners: string[], avg: number,
- *            cells: [{player, points, exact, rank, winner: boolean}]}],    cells PLAYERS sırasıyla
+ *   weeks: [{week, resolved, final, top: number, winners: string[], avg: number|null,
+ *            cells: [{player, joined: boolean, points, exact, rank, winner: boolean}]}],    cells PLAYERS sırasıyla
  *   min: number|null, max: number|null}}
- *   avg: haftanın grup ortalaması (7 oyuncu, tahminsiz 0 dahil). winner: en yüksek puan (> 0). min/max: bitmiş haftaların hücreleri
+ *   avg: o hafta oynayanların ortalaması (playedWeek; kimse oynamadıysa null). joined false: arayüz "—" yazar. winner: en yüksek puan (> 0). min/max: bitmiş haftalarda oynayanların hücreleri
  *   (sıralı skala; süren hafta ölçeği daraltmasın). final: hafta bitti (stats-core.weekDone; ertelenen maç haftayı açık tutmaz).
  */
 export function seasonHeat(model, now = Date.now()) {
@@ -202,16 +202,20 @@ export function seasonHeat(model, now = Date.now()) {
     const byPlayer = new Map(t.rows.map((r) => [r.player, r]));
     const cells = PLAYERS.map((p) => {
       const r = byPlayer.get(p);
+      const joined = playedWeek(vm, p, w);
+      const cell = { player: p, joined, points: r.points, exact: r.exact, rank: r.rank, winner: top > 0 && r.points === top };
+      if (!joined) return cell;
       if (anyMin === null || r.points < anyMin) anyMin = r.points;
       if (anyMax === null || r.points > anyMax) anyMax = r.points;
       if (final && (min === null || r.points < min)) min = r.points;
       if (final && (max === null || r.points > max)) max = r.points;
-      return { player: p, points: r.points, exact: r.exact, rank: r.rank, winner: top > 0 && r.points === top };
+      return cell;
     });
+    const on = cells.filter((c) => c.joined);
     weeks.push({
       week: w, resolved: t.resolved, final, top,
       winners: cells.filter((c) => c.winner).map((c) => c.player),
-      avg: cells.reduce((s, c) => s + c.points, 0) / PLAYERS.length,
+      avg: ratio(on.reduce((s, c) => s + c.points, 0), on.length),
       cells,
     });
   }
@@ -232,7 +236,7 @@ function cardSide(vm, season, player, matches) {
   const row = season.rows.find((r) => r.player === player);
   const weeks = season.weeks;
   let bestWeek = null;
-  for (const w of weeks) if (!bestWeek || row.weekly[w] > bestWeek.points) bestWeek = { week: w, points: row.weekly[w] };
+  for (const w of weeks) if (playedWeek(vm, player, w) && (!bestWeek || row.weekly[w] > bestWeek.points)) bestWeek = { week: w, points: row.weekly[w] };
   let missed = 0;
   for (const m of matches) if (!isComplete(predOf(vm, player, m.week, m.idx))) missed++;
   const j = jokerStats(vm, player);
@@ -243,7 +247,7 @@ function cardSide(vm, season, player, matches) {
   return {
     total: row.total, played: row.played, exact: row.exact, outcome: row.outcome,
     exactPct: pct(row.exact, row.played), sidePct: pct(row.exact + row.outcome, row.played),
-    missed, avgWeek: doneAvg(vm, row.weekly, weeks), bestWeek,
+    missed, avgWeek: doneAvg(vm, player, row.weekly, weeks), bestWeek,
     streak: longestStreak(vm, player, matches), weeksWon: row.weeksWon,
     joker: { used: j.used, hits: j.hits, extra: j.extraPoints },
     derby: { played: d.played, points: d.points },
@@ -280,8 +284,9 @@ function styleOf(vm, player, now) {
  *       key: points · exact {count, pct} · sidePct · missed (az iyi) · avgWeek · bestWeek {week, points}|null · streak ·
  *            weeksWon · joker {used, hits, extra} (extra) · derby {played, points} (points) ·
  *            optimism {matches, predGoals, actualGoals} (gerçeğe yakın iyi) · bias {matches, counts, rates{home,draw,away}} (better null)
- *   duel: {won, drawn, lost, weeks: [{week, a, b, diff}], maxAbs},      won/lost A'nın gözünden (G-B-M); diff = a − b
- *   gap: {series: [{week, diff, lead: "a"|"b"|null}], min, max, spans: [{lead, from, to}]},   kümülatif a − b
+ *   duel: {won, drawn, lost, weeks: [{week, a, b, diff}], common, maxAbs},      won/lost A'nın gözünden (G-B-M); diff = a − b;
+ *         yalnız ikisinin de oynadığı haftalar (common = sayısı). scoring.headToHead (bütün haftalar) değişmedi, burada kullanılmaz
+ *   gap: {series: [{week, diff, lead: "a"|"b"|null}], min, max, spans: [{lead, from, to}]},   kümülatif a − b, bütün haftalar (son değer = toplam puan farkı)
  *   same: {common, sameScore: {count, pct}, sameSide: {count, pct}, bothExact,
  *          diverged: [{week, idx, home, away, homeCode, awayCode, label, actual, derby, winner: "a"|"b",
  *                      a: {pred, text, kind, points}, b: {...}}], divergedCount},
@@ -314,11 +319,12 @@ export function compareDetail(model, a, b, now = Date.now()) {
   ];
 
   // hafta düellosu ve kümülatif fark
-  const h = headToHead(vm, a, b);
-  const duelWeeks = h.weeks.map((x) => ({ week: x.week, a: x.a, b: x.b, diff: x.a - x.b }));
+  const wa = season.rows.find((r) => r.player === a).weekly, wb = season.rows.find((r) => r.player === b).weekly;
+  const allWeeks = season.weeks.map((w) => ({ week: w, a: wa[w], b: wb[w], diff: wa[w] - wb[w] }));
+  const duelWeeks = allWeeks.filter((x) => playedWeek(vm, a, x.week) && playedWeek(vm, b, x.week));
   const lead = (d) => (d > 0 ? "a" : d < 0 ? "b" : null);
   let run = 0, min = 0, max = 0;
-  const series = duelWeeks.map((x) => {
+  const series = allWeeks.map((x) => {
     run += x.diff;
     if (run < min) min = run;
     if (run > max) max = run;
@@ -374,8 +380,11 @@ export function compareDetail(model, a, b, now = Date.now()) {
   return {
     a, b, weeks: season.weeks,
     card,
-    duel: { won: h.winsA, drawn: h.ties, lost: h.winsB, weeks: duelWeeks,
-      maxAbs: duelWeeks.reduce((s, x) => Math.max(s, Math.abs(x.diff)), 0) },
+    duel: {
+      won: duelWeeks.filter((x) => x.diff > 0).length, drawn: duelWeeks.filter((x) => x.diff === 0).length,
+      lost: duelWeeks.filter((x) => x.diff < 0).length, weeks: duelWeeks, common: duelWeeks.length,
+      maxAbs: duelWeeks.reduce((s, x) => Math.max(s, Math.abs(x.diff)), 0),
+    },
     gap: { series, min, max, spans },
     same: {
       common, sameScore: { count: sameScore, pct: pct(sameScore, common) }, sameSide: { count: sameSide, pct: pct(sameSide, common) },

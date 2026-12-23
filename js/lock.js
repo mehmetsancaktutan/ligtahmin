@@ -92,6 +92,29 @@ export function closeRuleText(model) {
   return `${b ? `Haftanın ilk maçından ${b} önce` : "Haftanın ilk maçı başlayınca"} bütün tahminler ve joker kapanır.`;
 }
 
+/**
+ * Saati kesin olmayan haftanın kuralı (tentativeCloseMs ile aynı sabitler), tek cümle:
+ *   hafta: "Saatler belli olmazsa ilk maç gününden 2 gün önce 19:00'da kapanır." · mac: "Saati belli olmayan maç, gününden …"
+ */
+export function tentativeRuleText(model) {
+  const at = `${TENTATIVE_DAYS_BEFORE} gün önce ${TENTATIVE_CLOSE_HOUR}:00'da kapanır.`;   // ek saatin okunuşuna göre (on dokuz → 'da)
+  return closeRule(model).mode === "mac" ? `Saati belli olmayan maç, gününden ${at}` : `Saatler belli olmazsa ilk maç gününden ${at}`;
+}
+
+/** O haftanın geçerli kural cümlesi: kapanışı saati kesin olmayan maç belirliyorsa onun kuralı, yoksa genel kural. */
+export function weekRuleText(model, week, now = Date.now()) {
+  return weekCloseInfo(model, week, now).source === "tentative" ? tentativeRuleText(model) : closeRuleText(model);
+}
+
+/** Henüz kapanmamış, kapanışı saati kesin olmayan maça bağlı hafta var mı (Kurallar penceresi istisnayı o zaman yazar)? */
+export function hasTentativeWeek(model, now = Date.now()) {
+  for (let w = 1; w <= WEEKS; w++) {
+    const c = weekCloseInfo(model, w, now);
+    if (!c.closed && c.source === "tentative") return true;
+  }
+  return false;
+}
+
 /** Kısa kural (dar satırlar, admin özeti): "ilk maçtan 1 saat önce" / "her maç 30 dk önce" / "her maç başlayınca". */
 export function closeRuleShort(model) {
   const { mode, beforeMin } = closeRule(model);

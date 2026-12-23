@@ -9,7 +9,10 @@ import { compareNames } from "./util.js";
 
 const DAY = 86400000;
 /** "Herkes bildi / kimse bilemedi" gibi kalabalık sayımları için en az tahmin sayısı. */
-export const MIN_CROWD = 5;
+export const MIN_CROWD = 3;
+/** "Kimse bilemedi" / "Herkes bildi" kuralı; Rekorlar, hafta özeti ve Puan > Haftalar aynısını kullanır (x: {predictors, known}). */
+export const nobodyKnewIt = (x) => x.predictors >= MIN_CROWD && x.known === 0;
+export const everyoneKnewIt = (x) => x.predictors >= MIN_CROWD && x.known === x.predictors;
 
 /** "1" ev sahibi, "X" beraberlik, "2" deplasman. */
 export const sideOf = (e) => (e.home === e.away ? "X" : e.home > e.away ? "1" : "2");
@@ -35,11 +38,20 @@ export function weekDone(model, w) {
   return true;
 }
 
-/** Hafta başı puan: yalnız bitmiş haftalar (weekDone). weekly: {hafta: puan}; weeks: kapsamdaki haftalar. Bitmiş hafta yoksa null. */
-export function doneAvg(model, weekly, weeks) {
+/**
+ * Oyuncu o hafta oynadı mı: en az bir tam (iki tarafı dolu) tahmini var. Yalnız GÖSTERİM ve ortalama için ("—" ile 0 ayrılsın);
+ * puan, toplam ve sıralama kuralı değişmez (oynamayan yine 0 alır; scoring.js).
+ */
+export function playedWeek(model, player, w) {
+  const byIdx = model.predictions?.[player]?.[w];
+  return !!byIdx && Object.keys(byIdx).some((i) => isComplete(byIdx[i]));
+}
+
+/** Oynadığı hafta başına puan: yalnız bitmiş (weekDone) ve oynadığı (playedWeek) haftalar. weekly: {hafta: puan}. Yoksa null. */
+export function doneAvg(model, player, weekly, weeks) {
   let sum = 0, n = 0;
   for (const w of weeks) {
-    if (!weekDone(model, w)) continue;
+    if (!weekDone(model, w) || !playedWeek(model, player, w)) continue;
     sum += weekly?.[w] ?? 0; n++;
   }
   return n ? sum / n : null;

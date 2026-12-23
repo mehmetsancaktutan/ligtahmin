@@ -10,17 +10,19 @@ import { teamExtremes } from "./stats-history.js";
 import { isLocked } from "./lock.js";
 import { compareNames } from "./util.js";
 import {
-  chronoMatches, matchCrowd, ptsAt, predOf, sideOf, rankRows, weekTables, percents, ratio, MIN_CROWD,
-  longestStreak, teamTable, scoredFor, mixOf, favoriteScores, doneAvg,
+  chronoMatches, matchCrowd, ptsAt, predOf, sideOf, rankRows, weekTables, percents, ratio,
+  longestStreak, teamTable, scoredFor, mixOf, favoriteScores, doneAvg, playedWeek, nobodyKnewIt, everyoneKnewIt,
 } from "./stats-core.js";
 
-export { chronoMatches, MIN_CROWD, homeAwayBias, favoriteScores, weekDone } from "./stats-core.js";
+export { chronoMatches, MIN_CROWD, homeAwayBias, favoriteScores, weekDone, playedWeek, percents } from "./stats-core.js";
 export * from "./stats-extra.js";
 export * from "./stats-season.js";
 export * from "./stats-history.js";
 
 export const BIG_FOUR = Object.freeze(["Galatasaray", "Fenerbahçe", "Beşiktaş", "Trabzonspor"]);
 export const MIN_TEAM_MATCHES = 4;
+/** "En düşük hafta" rekoru: o haftada en az bu kadar puanlanan tahmini olanlar yarışır. */
+export const MIN_WEEK_PICKS = 5;
 
 /** En sık verilen skor (yalnız kilitli maçlardaki tahminler). */
 function favouriteScore(model, player, now) {
@@ -139,7 +141,7 @@ export function playerStats(model, player, now = Date.now()) {
 /**
  * Sezon puan yarışı: yalnız kesinleşen/kısmi haftalar (resolvedWeeks).
  * @returns {{weeks:number[], series:[{player, id, weekly:number[], cumulative:number[], rank:number[],
- *   exact:number[], played:number[]}]}}
+ *   exact:number[], played:number[], joined:boolean[]}]}}   joined: o hafta oynadı mı (playedWeek)
  *   Diziler weeks ile hizalı. id = oyuncu sırası (1..7, grafik rengi buna sabit bağlı).
  *   rank: o haftaya kadarki toplamla sıra (puan↓, tam↓, taraf↓, isim; eşitler aynı sırayı alır — seasonTable ile aynı).
  */
@@ -147,7 +149,7 @@ export function seasonRace(model) {
   const tables = weekTables(model);
   const weeks = [...tables.keys()];
   const series = PLAYERS.map((player, k) => ({
-    player, id: k + 1, weekly: [], cumulative: [], rank: [], exact: [], played: [],
+    player, id: k + 1, weekly: [], cumulative: [], rank: [], exact: [], played: [], joined: [],
   }));
   const run = PLAYERS.map((player) => ({ player, points: 0, exact: 0, outcome: 0 }));
   for (const w of weeks) {
@@ -160,6 +162,7 @@ export function seasonRace(model) {
       s.cumulative.push(acc.points);
       s.exact.push(r.exact);
       s.played.push(r.played);
+      s.joined.push(playedWeek(model, p, w));
     });
     const ranked = rankRows(run.map((a) => ({ ...a })));
     for (const r of ranked) series[PLAYERS.indexOf(r.player)].rank.push(r.rank);
@@ -206,8 +209,8 @@ const matchRef = (c) => ({ week: c.week, idx: c.idx, home: c.home, away: c.away,
  * - longestStreak {length, entries:[{player, from:{week,idx}, to:{week,idx}}]}  en uzun üst üste puan serisi
  * - mostExactWeek {exact, entries:[{player, week}]}           bir haftada en çok tam skor
  * - worstWeek    {points, entries:[{player, week, played}]}   en az puan (o haftada en az 5 puanlanan tahmini olanlar)
- * - everyoneKnew [maç]   tahmin eden herkes tarafı (ya da tam skoru) bildi, en az 5 tahmin
- * - nobodyKnew   [maç]   tahmin eden ≥5 kişiden hiçbiri tarafı bilemedi
+ * - everyoneKnew [maç]   tahmin eden herkes tarafı (ya da tam skoru) bildi, en az MIN_CROWD (3) tahmin
+ * - nobodyKnew   [maç]   tahmin eden ≥3 kişiden hiçbiri tarafı bilemedi
  * - mostExactMatch {count, matches:[maç]}                    en çok tam skor alınan maç
  * - longestLead  {weeks, entries:[{player, fromWeek, toWeek}]}  en uzun liderlik (üst üste hafta, sıra 1; eşit lider de sayılır)
  * - biggestClimb {places, entries:[{player, fromWeek, toWeek, fromRank, toRank}]}  iki ardışık hafta arasında en büyük yükseliş
@@ -224,15 +227,15 @@ export function records(model) {
 
   const hi = bestOf(weekCells, (c) => (c.points > 0 ? c.points : null), higher);
   const ex = bestOf(weekCells, (c) => (c.exact > 0 ? c.exact : null), higher);
-  const lo = bestOf(weekCells, (c) => (c.played >= MIN_CROWD ? c.points : null), lower);
+  const lo = bestOf(weekCells, (c) => (c.played >= MIN_WEEK_PICKS ? c.points : null), lower);
 
   const matches = chronoMatches(model);
   const streaks = PLAYERS.map((p) => ({ player: p, ...streakRun(model, p, matches) }));
   const st = bestOf(streaks, (s) => (s.length > 0 ? s.length : null), higher);
 
   const crowds = matches.map((m) => matchCrowd(model, m));
-  const everyoneKnew = crowds.filter((c) => c.predictors >= MIN_CROWD && c.known === c.predictors).map(matchRef);
-  const nobodyKnew = crowds.filter((c) => c.predictors >= MIN_CROWD && c.known === 0).map(matchRef);
+  const everyoneKnew = crowds.filter(everyoneKnewIt).map(matchRef);
+  const nobodyKnew = crowds.filter(nobodyKnewIt).map(matchRef);
   const mx = bestOf(crowds, (c) => (c.exact > 0 ? c.exact : null), higher);
 
   // liderlik ve yükseliş: sıra geçmişinden
@@ -340,7 +343,7 @@ export function playerProfile(model, player, now = Date.now()) {
  *   winners:string[], bestPick: null|{...maç, players}, surprise: null|{...maç, players}, allKnew:[maç]}}
  *   bestPick ("haftanın tahmini"): en az kişinin bildiği tam skor (eşitlikte daha az kişinin taraf bildiği, sonra kronolojik ilk).
  *   surprise: tahmin eden olan maçlar içinde en az kişinin taraf bildiği (eşitlikte daha çok tahmin edilen, sonra kronolojik).
- *   allKnew: tahmin eden herkes taraf bildi (en az 5 tahmin). winners: en yüksek puanı (> 0) alanlar (weeksWon kuralı).
+ *   allKnew: tahmin eden herkes taraf bildi (en az 3 tahmin). winners: en yüksek puanı (> 0) alanlar (weeksWon kuralı).
  */
 export function weekSummary(model, week) {
   const resolved = resolvedCount(model, week);
@@ -365,7 +368,7 @@ export function weekSummary(model, week) {
     table, winners,
     bestPick: bestPick ? { ...matchRef(bestPick), players: [...bestPick.exactPlayers] } : null,
     surprise: surprise ? { ...matchRef(surprise), players: [...surprise.knewPlayers] } : null,
-    allKnew: crowds.filter((c) => c.predictors >= MIN_CROWD && c.known === c.predictors).map(matchRef),
+    allKnew: crowds.filter(everyoneKnewIt).map(matchRef),
   };
 }
 
@@ -478,7 +481,7 @@ export const STANDING_KEYS = Object.freeze(["puan", "hafta", "son5", "tam", "jok
  * 9. tur (SPEC9 C) satırın 2. katı için ek alanlar (hepsi table.weeks kapsamında):
  *   move       geçen haftaya göre sıra değişimi, aynı ölçütle (+2 = iki sıra yükseldi, −1 = düştü, 0 = aynı / ilk hafta)
  *   missed     kaçırılan maç (sonuçlu maçta tahmin yok ya da yarım; 0 puan)
- *   avgWeek    hafta başı puan, yalnız bitmiş haftalar (stats-core.doneAvg; süren hafta girmez) ya da null
+ *   avgWeek    oynadığı hafta başına puan, yalnız bitmiş haftalar (stats-core.doneAvg; süren ve oynamadığı hafta girmez) ya da null
  *   jokerExtra jokerin eklediği puan (+x)
  * @returns {{by, weeks: number[], week: number|null, resolved: number, jokerActive: boolean,
  *   rows: [{...satır, value, rank, behind, move, missed, avgWeek, jokerExtra}]}}  behind: ölçütün liderine fark (lider 0)
@@ -510,7 +513,7 @@ export function standingsView(model, table, by = "puan") {
     r.move = prevRank.has(r.player) ? prevRank.get(r.player) - r.rank : 0;
     const miss = missedMatches(model, r.player).weeks;
     r.missed = Object.keys(miss).reduce((n, w) => n + (inScope.has(Number(w)) ? miss[w] : 0), 0);
-    r.avgWeek = doneAvg(model, r.weekly, weeks);
+    r.avgWeek = doneAvg(model, r.player, r.weekly, weeks);
     r.jokerExtra = r.jokerPoints ?? jokerSum.get(r.player) ?? 0;
   }
   return {
@@ -586,13 +589,13 @@ export function missedPrediction(model, player, week, idx, now = Date.now()) {
 export function standingsDetail(model, row) {
   const weeks = Object.keys(row.weekly || {}).map(Number).sort((a, b) => a - b);
   let best = null;
-  for (const w of weeks) if (!best || row.weekly[w] > best.points) best = { week: w, points: row.weekly[w] };
+  for (const w of weeks) if (playedWeek(model, row.player, w) && (!best || row.weekly[w] > best.points)) best = { week: w, points: row.weekly[w] };
   const j = jokerStats(model, row.player);
   const d = derbyRecord(model, row.player);
   const teams = teamExtremes(model, row.player);
   return {
     best,
-    avg: doneAvg(model, row.weekly, weeks),
+    avg: doneAvg(model, row.player, row.weekly, weeks),
     exactPct: row.played ? Math.round((row.exact / row.played) * 100) : null,
     joker: { used: j.used, hits: j.hits, extra: j.extraPoints },
     derby: { played: d.played, points: d.points },

@@ -1,7 +1,7 @@
 // Geçmiş tahminler (9. tur, SPEC9 B; Mehmet 13 Ara: "önceki maç tahminlerini daha rahat gözlemleyelim").
 //   Puan > Haftalar:  üstte SEZON ISI TABLOSU (satır = hafta, en yeni üstte; sütun = 7 oyuncu; hücrede haftalık puan, tek renk
-//                     sıralı skala — renk tek başına anlam taşımaz, sayı her hücrede yazılı; haftanın birincisi kalın + ★;
-//                     sağda grubun hafta ortalaması). Satıra dokununca o haftanın matrisi açılır.
+//                     sıralı skala — renk tek başına anlam taşımaz, sayı her hücrede yazılı; haftanın birincisi kalın + ★ + alt çizgi;
+//                     oynamayan "—", zeminsiz; sağda o hafta oynayanların ortalaması). Satıra dokununca o haftanın matrisi açılır.
 //                     Altında HAFTA MATRİSİ (‹ hafta ›): satır = maç ("GS–FB" + gerçek skor), sütun = oyuncu; hücrede tahmin ve
 //                     şekil (★ tam · ✓ taraf · ✕ tutmadı · — tahmin yok = 0, soluk), joker hücresi altın çerçeve + ×2 (derbiye joker konmaz), derbi
 //                     satırı işaretli; en altta hafta toplamı ve sıra; tek satır özet.
@@ -79,16 +79,18 @@ function heatSection(app, heat, cur, focus) {
     const running = !w.final;
     const btn = h("button", {
       type: "button", role: "row", class: ["hx-row", on ? "is-on" : null, running ? "is-running" : null], "aria-pressed": on ? "true" : "false",
-      "aria-label": `${w.week}. hafta${running ? `, sürüyor (${w.resolved}/9 maç)` : ""}: ${w.cells.map((c) => `${c.player} ${c.points}`).join(", ")}`
+      "aria-label": `${w.week}. hafta${running ? `, sürüyor (${w.resolved}/9 maç)` : ""}: ${w.cells.map((c) => `${c.player} ${c.joined ? c.points : "oynamadı"}`).join(", ")}`
         + `${running ? "" : `; birinci ${w.winners.join(", ") || "yok"}; ortalama ${fmt1(w.avg)}`}. Matrisi aç.`,
       onclick: () => openWeek(app, w.week),
     },
     h("span", { class: "hx-wk", role: "rowheader" }, String(w.week)),
     w.cells.map((c) => {
+      const mine = [c.player === app.state.me ? "is-me" : null, c.player === focus ? "is-focus" : null];
+      if (!c.joined) return h("span", { class: ["hx-c", "is-none", ...mine], role: "cell" }, "—");
       const k = heatStep(c.points, heat.min, heat.max);
       const win = c.winner && !running;
       return h("span", {
-        class: ["hx-c", win ? "is-win" : null, c.player === app.state.me ? "is-me" : null, c.player === focus ? "is-focus" : null], role: "cell",
+        class: ["hx-c", win ? "is-win" : null, ...mine], role: "cell",
         style: k ? { background: `var(--heat-${k})`, color: `var(--heat-ink-${k})` } : null,
       }, String(c.points), win ? h("i", { class: "hx-star", "aria-hidden": "true" }, "★") : null);
     }),
@@ -100,12 +102,12 @@ function heatSection(app, heat, cur, focus) {
       h("span", { class: "heat-legend", "aria-hidden": "true" }, String(heat.min ?? 0),
         h("span", { class: "heat-ramp" }, [1, 2, 3, 4, 5, 6].map((k) => h("i", { style: { background: `var(--heat-${k})` } }))),
         String(heat.max ?? 0))),
-    h("p", { class: "viz-note hx-hint" }, "Satıra dokun: maçlar aşağıda · ★ birinci · ort: grup"),
+    h("p", { class: "viz-note hx-hint" }, "Satıra dokun: maçlar aşağıda · ★ birinci · ort: oynayanlar"),
     h("div", { class: "hx-grid", role: "table", "aria-label": "Hafta hafta puanlar" },
       h("div", { class: "hx-row hx-head", role: "row" },
         h("span", { class: "hx-wk", role: "columnheader" }, "Hf"),
         headCells(app, players, focus),
-        h("span", { class: "hx-avg", role: "columnheader", title: "Grubun hafta ortalaması" }, "ort")),
+        h("span", { class: "hx-avg", role: "columnheader", title: "O hafta oynayanların ortalaması" }, "ort")),
       rows));
 }
 
@@ -157,10 +159,16 @@ function matrixSection(app, m, focus) {
   const totals = h("div", { class: "wm-row wm-tot", role: "row" },
     h("span", { class: "wm-lab", role: "rowheader" }, h("span", { class: "wm-pair" }, "Toplam"), h("span", { class: "wm-act" }, "sıra")),
     m.totals.map((t) => {
+      const name = t.player === state.me ? "Sen" : t.player;
+      // oynamadı ya da hafta sonuçsuz: puan ve sıra yok ("0 · 1." yanıltıcı)
+      if (!t.joined || !m.resolved) {
+        return h("span", { class: ["wm-c", "wm-t", "is-none", t.player === focus ? "is-focus" : null], role: "cell",
+          "aria-label": `${name}: ${t.joined ? "sonuç yok" : "oynamadı"}` }, h("span", { class: "wm-tp", "aria-hidden": "true" }, t.joined ? "" : "—"));
+      }
       const win = m.summary.winners.includes(t.player);
       return h("span", {
         class: ["wm-c", "wm-t", win ? "is-win" : null, t.player === focus ? "is-focus" : null], role: "cell",
-        "aria-label": `${t.player === state.me ? "Sen" : t.player}: ${t.points} puan, ${t.rank}. sıra${t.missed ? `, ${t.missed} tahminsiz` : ""}`,
+        "aria-label": `${name}: ${t.points} puan, ${t.rank}. sıra${t.missed ? `, ${t.missed} tahminsiz` : ""}`,
       }, h("span", { class: "wm-tp", "aria-hidden": "true" }, String(t.points)),
       h("span", { class: "wm-tr", "aria-hidden": "true" }, win ? "★ 1." : `${t.rank}.`));
     }));
@@ -181,7 +189,7 @@ function matrixSection(app, m, focus) {
 }
 
 /**
- * Puan > Haftalar: ısı tablosu + seçili haftanın matrisi. Seçili hafta yoksa en son kapanmış hafta. state.histPlayer
+ * Puan > Haftalar: ısı tablosu + seçili haftanın matrisi. Seçili hafta yoksa en son kapanmış hafta (sonucu gelmemiş olsa da). state.histPlayer
  * (puan tablosundaki "Haftalar ›" bağlantısı) o oyuncunun sütununu iki tabloda da çerçeveler.
  */
 export function weeksSection(app) {
@@ -194,7 +202,7 @@ export function weeksSection(app) {
     return h("div", { class: "empty empty-sm" }, "Henüz kapanmış hafta yok.",
       h("p", { class: "fine" }, emptyHistoryText(model)));
   }
-  if (!closed.includes(state.histWeek)) state.histWeek = heat.weeks[0]?.week ?? closed[closed.length - 1];
+  if (!closed.includes(state.histWeek)) state.histWeek = closed[closed.length - 1];
   const focus = isPlayer(state.histPlayer) ? state.histPlayer : null;
   const m = weekMatrix(model, state.histWeek, now);
   const wrap = h("div", { class: "hist" });

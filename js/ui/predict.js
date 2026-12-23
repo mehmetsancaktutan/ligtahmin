@@ -35,7 +35,7 @@ import { h, crest, pointBadge, scoreControl, playerBadge, fmtScore, fmtKickoff, 
 import { segBar } from "./viz.js";
 import { takeFresh, maybeConfetti } from "./live.js";
 import { onceCard, pushCard } from "./moments.js";
-import { closeText, openWeekProgram, teamLink, matchContextPanel, goalList, shortName, whenShort, untilText, reopenText, closeCountdown } from "./lig.js";
+import { closeText, openWeekProgram, teamLink, matchContextPanel, goalList, shortName, whenShort, whenFull, untilText, reopenText, closeCountdown, daysUntil } from "./lig.js";
 import { seasonCta } from "./season.js";
 import { shareCard, weekCardSpec } from "./share.js";
 import { matchChips } from "./history.js";
@@ -65,6 +65,7 @@ const pairCode = (model, week, idx) => { const t = fixtureTeams(model, week, idx
  *   14. iş: admin haftayı (ya da bir maçını) yeniden açtıysa ilk çip "Admin açtı · 21:30'a kadar · 1 sa 20 dk"; maçlar ayrı ayrı
  *   kapanacaksa (saati gelen kapanır) sıradaki: "Admin açtı · sıradaki 20:00'ye kadar · 40 dk", her kartta kendi bitişi.
  *   extra: satırın sonuna eklenen öğeler (sezon tahmini / kupa çipi, "Ben ▾", salt okunur).
+ *   Görünür öğe yoksa satır yer kaplamaz (is-empty; başlık ekran okuyucuda kalır).
  *   hideLock: ara kartı geri sayımı zaten gösteriyorsa kilit çipi yok. noCount: "x/9 sonuç" çipi yok (kupa çipine ya da
  *   "Ben ▾"e yer; kapanmış haftada sonuç sayısı hafta özetinde). compact: dar satır, "Tahminler" sözü düşer.
  */
@@ -106,23 +107,23 @@ export function weekHeader(app, { progress, extra, hideLock, noCount, compact } 
       const cd = h("span", { dataset: { countdown: "1" } }, ct.text(now));
       cd.countdownText = ct.text;
       lockLine = progBtn("chip-open", h("span", { class: "chip-dot", "aria-hidden": "true" }), cd);
-      if (!ct.tentative) {
-        const at = Date.parse(weekCloseInfo(model, week, now).at);
-        const paint = (t) => {
-          const u = urgency(at - t);
-          lockLine.classList.toggle("is-soon", u === "soon");
-          lockLine.classList.toggle("is-urgent", u === "urgent");
-        };
-        cd.countdownState = paint;
-        paint(now);
-      }
+      // saati kesin olmayan haftada da: son 24 saatte metin geri sayıma döner (lig.closeText), renk aynı eşiklerle
+      const at = Date.parse(weekCloseInfo(model, week, now).at);
+      const paint = (t) => {
+        const u = urgency(at - t);
+        lockLine.classList.toggle("is-soon", u === "soon");
+        lockLine.classList.toggle("is-urgent", u === "urgent");
+      };
+      cd.countdownState = paint;
+      paint(now);
     } else {
       lockLine = progBtn("chip-muted", "Saat belli değil");
     }
   }
-  return h("div", { class: "wk-status" }, title,
+  const count = res > 0 && !noCount;
+  return h("div", { class: ["wk-status", !lockLine && !count && !tail.length ? "is-empty" : null] }, title,
     lockLine,
-    res > 0 && !noCount ? h("span", { class: "chip chip-muted" }, `${res}/9 sonuç`) : null,
+    count ? h("span", { class: "chip chip-muted" }, `${res}/9 sonuç`) : null,
     tail);
 }
 
@@ -144,6 +145,17 @@ export function matchMeta(app, week, idx, locked, actual, extra = null) {
       tags));
 }
 
+/** Takım satırının solundaki 3 px kulüp rengi (css .mrow::before): c1 üstte, c2 altta; koyu renkte ince açık çizgi. */
+function clubBar(team) {
+  const c = CLUBS[team];
+  if (!c?.c1 || !c?.c2) return null;
+  const dark = [c.c1, c.c2].some((x) => {
+    const n = parseInt(x.slice(1), 16);
+    return 0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255) < 64;
+  });
+  return { "--club": `linear-gradient(${c.c1} 50%, ${c.c2} 50%)`, "--club-ring": dark ? "var(--line-strong)" : "transparent" };
+}
+
 /**
  * İki takım satırı (canlı skor listelerindeki gibi alt alta): arma · ad · sağda skor ya da −/+.
  * right: [ev için öğe, deplasman için öğe] (null olabilir). app verilirse arma + ad takım penceresini açan düğmedir
@@ -151,7 +163,7 @@ export function matchMeta(app, week, idx, locked, actual, extra = null) {
  */
 export function teamRows(home, away, right = [null, null], app = null) {
   // takım adı her yerde kısa ad (tablo, program ve fikstürle aynı); tam ad ipucunda / ekran okuyucuda
-  const row = (name, side, cell, other) => h("span", { class: ["mrow", `mrow-${side}`, app ? "has-link" : null] },
+  const row = (name, side, cell, other) => h("span", { class: ["mrow", `mrow-${side}`, app ? "has-link" : null], style: clubBar(name) },
     app ? teamLink(app, name, { vs: other, label: shortName(name) })
       : [crest(name, 28), h("span", { class: "team-name", title: shortName(name) !== name ? name : null }, shortName(name))],
     cell ? h("span", { class: "mrow-cell" }, cell) : null);
@@ -257,12 +269,13 @@ function crowdRow(c) {
   const parts = [["1", "home"], ["X", "draw"], ["2", "away"]].map(([label, k]) => ({
     label, value: c.counts[k], color: `var(--mix-${k})`, ink: `var(--mix-${k}-ink)`, text: `${label} %${pct[k]}`,
   }));
-  const top = c.topScore ? (c.topScore.tied ? `En sık ${c.topScore.score} (eşit)` : `Çoğunluk ${c.topScore.score}`) : "";
+  // herkes farklı skor yazdıysa (en yüksek tekrar 1) "en sık" anlamsız: yalnız taraf sayısı
+  const top = c.topScore && c.topScore.count > 1 ? (c.topScore.tied ? `En sık ${c.topScore.score} (eşit)` : `Çoğunluk ${c.topScore.score}`) : "";
   const res = c.result;
   const known = res ? `${res.correct}/${c.predictors} taraf${res.exactCount ? `, ${res.exactCount} tam` : ""}` : "";
   return h("div", { class: "crowd" },
     segBar(parts, { tall: true, label: "Grubun tahmini" }),
-    h("p", { class: ["crowd-line", res ? (res.majorityKnew ? "is-yes" : "is-no") : null] },
+    !top && !known ? null : h("p", { class: ["crowd-line", res ? (res.majorityKnew ? "is-yes" : "is-no") : null] },
       res ? icon(res.majorityKnew ? "check" : "close", 14) : null,
       h("span", null, [top, known].filter(Boolean).join(" · "))));
 }
@@ -377,7 +390,9 @@ function matchCard(app, week, idx, ctx) {
     if (actualRaw && !actual) side.prepend(h("span", { class: "tag tag-warn" }, "Skor eksik"));
   }
 
-  const cls = ["match", editable ? "is-edit" : null, locked && !editable ? "is-locked" : null, actual ? "has-result" : null,
+  // sonuçlanmış kart isabete göre: tam skor / doğru taraf çerçevesi (tutmayan ve tahminsiz değişmez)
+  const hit = !editable && actual && visible && saved ? matchKind(saved, actual) : null;
+  const cls = ["match", hit === "exact" ? "is-hit-exact" : hit === "outcome" ? "is-hit-outcome" : null, editable ? "is-edit" : null, locked && !editable ? "is-locked" : null, actual ? "has-result" : null,
     derby ? "is-derby" : null, isJoker ? "is-joker" : null];
   const list = (locked || app.isAdmin()) ? everyoneList(app, week, idx, actual, locked) : null;
   // grup satırı yalnız kilitli maçta (crowd kilitsizken null döner)
@@ -385,6 +400,8 @@ function matchCard(app, week, idx, ctx) {
   // kapanmış hafta: herkesin tahmini skorun altında çip satırı (kapanmamış haftada matchPicks null → yok)
   // (yeniden açılıp düzenlenen kartta çip yok: giriş alanı sade kalsın, "Herkesin tahmini" altında katlı)
   const chips = locked && !editable ? matchChips(app, week, idx) : null;
+  // tahminsiz oyuncunun çipi: soluk "—" (ekran okuyucuda "tahmin yok"; history.js cellLabel)
+  chips?.querySelectorAll(".mp.is-empty .mp-s").forEach((el) => { el.textContent = "—"; });
   let card;
   if (list && !editable) {
     // kartın tamamı dokununca açılır; açık/kapalı durumu yeniden çizimde korunur
@@ -451,23 +468,28 @@ function weekNote(app, week, j) {
   return h("p", { class: ["joker-line", j.idx === null ? "is-hint" : null] }, icon("star", 15, j.idx !== null ? "ico-fill" : null), joker);
 }
 
+/** Oyuncunun bu hafta (görünen) tam bir tahmini var mı? Yoksa hafta tablosunda sırasız "—". */
+const playedWeek = (model, player, week) => Object.values(model.predictions[player]?.[week] || {}).some(isComplete);
+
 /** Haftanın tablosu: hafta özeti açılınca içinde (Tahmin ekranında kendi başına durmaz). */
 function weekTableList(app, week) {
   const table = weekTable(app.state.model, week);
   if (table.resolved === 0) return null;
   const top = table.rows[0].points;
+  // hiç tahmin girmeyen: puanı yine 0 (scoring.js), tabloda en sonda, sırasız ve "—"
+  const rows = table.rows.map((r) => ({ ...r, out: !playedWeek(app.state.model, r.player, week) })).sort((a, b) => a.out - b.out);
   return h("div", { class: "wsum-table" },
     h("h2", { class: "wsum-k wsum-table-title" }, "Haftanın tablosu",
       table.resolved < MATCHES_PER_WEEK ? h("span", { class: "panel-sub" }, ` · ${table.resolved}/9 maç`) : null),
-    h("ol", { class: "mini-list" }, table.rows.map((r) => h("li", {
-      class: ["mini-row", top > 0 && r.points === top ? "is-top" : null, r.player === app.state.me ? "is-me" : null],
+    h("ol", { class: "mini-list" }, rows.map((r) => h("li", {
+      class: ["mini-row", r.out ? "is-out" : null, top > 0 && r.points === top ? "is-top" : null, r.player === app.state.me ? "is-me" : null],
     },
-      h("span", { class: "mini-rank" }, String(r.rank)),
+      h("span", { class: "mini-rank" }, r.out ? "" : String(r.rank)),
       playerBadge(r.player),
       h("span", { class: "mini-name" }, r.player),
       top > 0 && r.points === top ? crownMark("Haftanın birincisi") : null,
-      h("span", { class: "mini-stat", title: "Tam skor" }, `${r.exact} tam`),
-      h("span", { class: "mini-pts" }, String(r.points))))));
+      r.out ? null : h("span", { class: "mini-stat", title: "Tam skor" }, `${r.exact} tam`),
+      h("span", { class: "mini-pts" }, r.out ? [h("span", { "aria-hidden": "true" }, "—"), h("span", { class: "visually-hidden" }, "tahmin yok")] : String(r.points))))));
 }
 
 /**
@@ -497,7 +519,7 @@ function summaryPanel(app, week) {
   }
   const table = weekTableList(app, week);
   return h("details", {
-    class: "panel wsum", open: open.has(week),
+    class: ["panel", "wsum", sum.winners.length ? "is-won" : null], open: open.has(week),
     ontoggle: (e) => { if (e.currentTarget.open) open.add(week); else open.delete(week); },
   },
   h("summary", { class: "wsum-sum" },
@@ -505,7 +527,7 @@ function summaryPanel(app, week) {
     sum.winners.length
       ? h("span", { class: "wsum-win" }, crownMark("Haftanın birincisi"), h("b", null, who(sum.winners)), h("span", { class: "wsum-pts" }, ` ${winPts} p`))
       : h("span", { class: "wsum-win" }, "Puan yok"),
-    mine && !sum.winners.includes(state.me) ? h("span", { class: "wsum-me" }, `Sen ${mine.rank}.`) : null,
+    mine && !sum.winners.includes(state.me) && playedWeek(state.model, state.me, week) ? h("span", { class: "wsum-me" }, `Sen ${mine.rank}.`) : null,
     // süren haftada sonuç sayısı burada (durum satırında "Ben ▾"e yer kalsın)
     !sum.final ? h("span", { class: "wsum-count", "aria-hidden": "true" }, `${sum.resolved}/9 maç`) : null,
     h("span", { class: "match-chev", "aria-hidden": "true" })),
@@ -545,10 +567,10 @@ export function breakInfo(model, week, now) {
 
 /**
  * Ara kartı (tek kart): "Devre arası" · "17. hafta · kapanışa" · geri sayım. 6. turdan beri geri sayım haftanın KAPANIŞINA
- * (lock.weekCloseInfo; durum satırındaki kilit çipi ara boyunca gizli, tek geri sayım burada). Saat kesin değilse gün sayısı.
- * Tarih yalnız ekran okuyucuya. cta: sezon tahmini eksikse onun çipi kartın içinde (ayrı çip değil).
+ * (lock.weekCloseInfo; durum satırındaki kilit çipi ara boyunca gizli, tek geri sayım burada). Saat kesin değilse İstanbul
+ * takvim günü sayısı. Karta dokununca haftanın programı (kapanış tarihi orada). Tarih ekran okuyucuya da yazılır. cta: sezon tahmini eksikse onun çipi kartın içinde (ayrı çip değil).
  */
-function breakCard(app, week, info, cta = null) {
+function breakCard(app, week, info, cta = null, progress = null) {
   const close = weekCloseInfo(app.state.model, week, app.now());
   const target = close.at || info.at;
   const tentative = close.at ? close.tentative && close.source === "tentative" : info.tentative;
@@ -556,15 +578,20 @@ function breakCard(app, week, info, cta = null) {
   const text = (t) => {
     const left = Date.parse(target) - t;
     if (left <= 0) return close.at ? "Kapandı" : "Başlıyor";
-    return tentative ? `${Math.ceil(left / DAY)} gün` : formatCountdown(left);
+    return tentative && left > DAY ? `${daysUntil(Date.parse(target), t)} gün` : formatCountdown(left);
   };
   const cd = h("span", { class: "break-cd", dataset: { countdown: "1" } }, text(app.now()));
   cd.countdownText = text;
-  const day = fmtKickoff(target, app.now(), { tentative });
-  return h("section", { class: "break-card", "aria-label": close.at ? `${label}: ${week}. hafta, tahminler ${day} kapanıyor` : `${label}: ${week}. hafta ${day} başlıyor` },
+  const day = close.at ? whenFull(Date.parse(target)) : fmtKickoff(target, app.now(), { tentative });
+  return h("section", { class: "break-card", "aria-label": label },
+    h("button", {
+      type: "button", class: "break-main", "aria-haspopup": "dialog",
+      "aria-label": `${label}: ${week}. hafta${close.at ? `, tahminler ${tentative ? "en geç " : ""}${day} kapanıyor` : ` ${day} başlıyor`}. Haftanın programı`,
+      onclick: () => openWeekProgram(app, week, { progress }),
+    },
     h("span", { class: "break-k" }, label),
-    h("span", { class: "break-when" }, h("b", null, `${week}. hafta`), close.at ? " · kapanışa" : null),
-    cd,
+    h("span", { class: "break-when" }, h("b", null, `${week}. hafta`), close.at ? " · kapanışa" : null, h("span", { class: "chip-cal", "aria-hidden": "true" }, icon("calendar", 15))),
+    cd),
     cta ? h("span", { class: "break-cta" }, cta) : null);
 }
 
@@ -574,9 +601,9 @@ function breakCard(app, week, info, cta = null) {
  * hepsinden önce. Bildirim kartı üst yuvada DEĞİL: maç listesinin içinde (renderPredict), joker satırını gizlemesin.
  * Çevrimdışı uyarısı üst şeritte.
  */
-function topSlot(app, week, { brk, note, anyOpen, once, cta }) {
+function topSlot(app, week, { brk, note, anyOpen, once, cta, progress }) {
   if (once) return once;
-  if (brk) return breakCard(app, week, brk, cta);
+  if (brk) return breakCard(app, week, brk, cta, progress);
   if (note && anyOpen) return note;
   return summaryPanel(app, week) || note;
 }
@@ -686,7 +713,7 @@ export function renderPredict(app) {
 
   const brk = breakInfo(state.model, week, now);
   const cup = cupChip(app, week);
-  // ara boyunca kilit çipi yok (geri sayım ara kartında). Sezon tahmini eksikse çipi ara kartının içinde; tek seferlik
+  // ara boyunca kilit çipi yok (geri sayım ara kartında); tek seferlik kart ara kartının yerindeyse çip görünür. Sezon tahmini eksikse çipi ara kartının içinde; tek seferlik
   // kart ara kartının yerini aldıysa durum satırında.
   const once = onceCard(app, { brk });
   const cta = brk ? seasonCta(app, { compact: true }) : null;
@@ -697,12 +724,12 @@ export function renderPredict(app) {
     mine && app.readOnly() ? h("span", { class: "chip chip-muted" }, icon("lock", 14), "salt okunur") : null,
   ];
   const view = h("div", { class: "view view-predict" });
-  view.append(app.weekPicker(), weekHeader(app, { progress, extra, hideLock: !!brk, noCount: !!cup || allLocked, compact: !!cup || (!!once && !!cta) }));
+  view.append(app.weekPicker(), weekHeader(app, { progress, extra, hideLock: !!brk && !once, noCount: !!cup || allLocked, compact: !!cup || (!!once && !!cta) || (choose && !allLocked) }));
   // joker hatırlatması yalnız jokerin konabileceği (kilitsiz, derbi olmayan) maç varken
   const jokerSlot = rules && [...Array(MATCHES_PER_WEEK).keys()].some((i) => isWritable(state.model, week, i, now) && !isDerbyMatch(state.model, week, i));
   const note = weekNote(app, week, rules && mine && isPlayer(owner) ? { idx: jokerIdx, hint: jokerOpen && !frozen && jokerSlot } : null);
   const push = once ? null : pushCard(app);
-  const slot = topSlot(app, week, { brk, note, anyOpen, once, cta: once ? null : cta });
+  const slot = topSlot(app, week, { brk, note, anyOpen, once, cta: once ? null : cta, progress });
   if (slot) view.append(slot);
 
   const list = h("div", { class: "matches" });

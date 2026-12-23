@@ -4,7 +4,7 @@
 import { PLAYERS, WEEKS, MATCHES_PER_WEEK } from "./data.js";
 import { isComplete, isDerby, multiplier, resolvedWeeks } from "./scoring.js";
 import { compareNames, dict } from "./util.js";
-import { chronoMatches, ptsAt, rankRows, weekTables, ratio } from "./stats-core.js";
+import { chronoMatches, ptsAt, rankRows, weekTables, ratio, playedWeek } from "./stats-core.js";
 
 const IST_OFFSET_MS = 3 * 3600 * 1000;   // Europe/Istanbul: sabit UTC+3
 
@@ -116,18 +116,26 @@ export function derbyRecord(model, player) {
 }
 
 /**
- * Kafa kafaya hafta galibiyetleri: matrix[i][j] = PLAYERS[i]'nin PLAYERS[j]'yi haftalık puanda geçtiği hafta sayısı
- * (kesinleşen/kısmi haftalar). Köşegen null.
+ * Kafa kafaya hafta galibiyetleri: matrix[i][j] = PLAYERS[i]'nin PLAYERS[j]'yi haftalık puanda geçtiği hafta sayısı.
+ * Yalnız ikisinin de oynadığı (playedWeek) kesinleşen/kısmi haftalar sayılır; common[i][j] = ortak hafta. Köşegenler null.
  */
 export function pairMatrix(model) {
   const tables = weekTables(model);
   const n = PLAYERS.length;
   const matrix = Array.from({ length: n }, (_, i) => Array.from({ length: n }, (_, j) => (i === j ? null : 0)));
-  for (const t of tables.values()) {
+  const common = matrix.map((r) => [...r]);
+  for (const [w, t] of tables) {
     const pts = PLAYERS.map((p) => t.rows.find((r) => r.player === p).points);
-    for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) if (i !== j && pts[i] > pts[j]) matrix[i][j]++;
+    const on = PLAYERS.map((p) => playedWeek(model, p, w));
+    for (let i = 0; i < n; i++) {
+      for (let j = 0; j < n; j++) {
+        if (i === j || !on[i] || !on[j]) continue;
+        common[i][j]++;
+        if (pts[i] > pts[j]) matrix[i][j]++;
+      }
+    }
   }
-  return { players: [...PLAYERS], weeks: tables.size, matrix };
+  return { players: [...PLAYERS], weeks: tables.size, matrix, common };
 }
 
 export const ROBOT_PICK = Object.freeze({ home: 1, away: 0 });

@@ -183,9 +183,9 @@ Sıra önemli: önce veritabanı, sonra fonksiyon, sonra site.
   erkense (ör. Perşembe) Admin sekmesinin uyarısıyla haftaya son saat koy: son saat konunca bu tahmin yerine o geçerli.
   Gerçek saatler gelince kapanış kendiliğinden güncellenir (haftaya son saat koyduysan güncellenmez, son saat geçerli kalır:
   saatler kesinleşince **Kaldır** ile sil) ve oyunculara bir kez "programı belli" bildirimi gider.
-- **Bildirimler (6. tur).** Hatırlatma haftanın kapanışına göre: 24 saat önce (o hafta hiç tahmini olmayana), 2 saat önce (eksik
-  tahmini ya da jokeri olana) ve 30 dakika önce "son çağrı" (hâlâ eksiği olana). Her biri haftada bir kez. 23:00–09:00 arası
-  sessiz saat: 24 ve 2 saatlik hatırlatma o saate denk gelirse akşam 22:50'de gider; son çağrı gece de gider. Hafta sonucu ve
+- **Bildirimler (6. tur).** Hatırlatma haftanın kapanışına göre: 24 saat önce (o hafta hiç tahmini olmayana), 3 saat önce (eksik
+  tahmini ya da jokeri olana) ve 1 saat önce "son çağrı" (hâlâ eksiği olana). Her biri haftada bir kez. 23:00–09:00 arası
+  sessiz saat: 24 ve 3 saatlik hatırlatma o saate denk gelirse akşam 22:50'de gider; son çağrı gece de gider. Hafta sonucu ve
   "programı belli" bildirimi sabahı bekler. **Admin → Oyuncular**'da kimin bildirimi açık görünür; kapalı olana sen hatırlat.
 - **Goller ve geçmiş maçlar (7. tur).** Bitmiş maçın golleri sunucuda otomatik çekilir (TheSportsDB zaman çizelgesi; ücretsiz
   katmanda çoğu maçta liste kısa — tam değilse arayüz "eksik" diye gösterir ya da göstermez). Bu sezonun geçmiş golleri,

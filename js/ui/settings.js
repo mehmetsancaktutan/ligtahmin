@@ -4,7 +4,7 @@
 import { CLUBS, HALF_WEEK, SEASON_POINTS } from "../data.js";
 import { KIND_POINTS, DERBY_TEAMS, DERBY_MULT, JOKER_MULT, rulesFromWeek, RULES_OFF } from "../scoring.js";
 import { h, modal, toast, icon } from "./dom.js";
-import { closeRuleText } from "../lock.js";
+import { closeRuleText, tentativeRuleText, hasTentativeWeek } from "../lock.js";
 import {
   platformInfo, enablePush, disablePush, currentSubscription, canPromptInstall, promptInstall,
 } from "../push.js";
@@ -43,17 +43,18 @@ export async function openMenu(app) {
  * Erteleme ve dondurma tek satır; eşitlik kupa satırında (5. tur tarifi: puan, joker, derbi, kilit, erteleme/dondurma,
  * kupa, sezon soruları). Joker ve derbi satırları çarpanlar açıksa görünür.
  * 6. tur: kilit haftalık (lock.js tek tanım) ve "Tahmin girmediğin maç 0 puan." satırı (Mehmet'in sözleri; bu iki satır sarabilir).
+ * now verilirse ve saati kesin olmayan açık hafta varsa kilit satırına onun kuralı eklenir (lock.tentativeRuleText).
  * 10. tur: derbiye joker konmaz — "Joker: Haftada 1 maç ×2 (derbi hariç)", "Derbi: GS, FB, BJK, TS arasında ×2 · joker konmaz"
  * (tarifteki sözler; derbi satırı 375 px'te iki satıra sarar).
  */
-export function rulesList(model) {
+export function rulesList(model, now = null) {
   const p = KIND_POINTS;
   const derby = DERBY_TEAMS.map((t) => CLUBS[t]?.code || t).join(", ");
   const multOn = rulesFromWeek(model) !== RULES_OFF;
   return [
     ["Puan", `Tam skor ${p.exact} · taraf ${p.outcome} · tutmayan ${p.wrong}`],
     ["Tahminsiz", "Tahmin girmediğin maç 0 puan."],
-    ["Kilit", closeRuleText(model)],
+    ["Kilit", now !== null && hasTentativeWeek(model, now) ? `${closeRuleText(model)} ${tentativeRuleText(model)}` : closeRuleText(model)],
     multOn ? ["Joker", `Haftada 1 maç ×${JOKER_MULT} (derbi hariç)`] : null,
     multOn ? ["Derbi", `${derby} arasında ×${DERBY_MULT} · joker konmaz`] : null,
     ["Erteleme", `Kupa beklemez · devre ${HALF_WEEK + 1}'de donar`],
@@ -63,7 +64,7 @@ export function rulesList(model) {
 }
 
 export function openRules(app) {
-  const body = h("ul", { class: "rules" }, rulesList(app.state.model).map(([k, v]) =>
+  const body = h("ul", { class: "rules" }, rulesList(app.state.model, app.now()).map(([k, v]) =>
     h("li", { class: "rule" }, h("span", { class: "rule-k" }, k), h("span", { class: "rule-v" }, v))));
   modal({ title: "Kurallar", body, dismissable: true, wide: true });
 }
@@ -190,7 +191,7 @@ export async function openNotifications(app) {
   }
   if (!body.isConnected) return; // bu arada kapatıldı
   switches.append(
-    toggle("Hatırlatma", "Kapanıştan 24 sa, 2 sa ve 30 dk önce (eksik varsa) · hafta programı belli olunca · admin kilidi yeniden açınca", prefs.reminders, (v, el) => setPref("reminders", v, el)),
+    toggle("Hatırlatma", "Kapanıştan 24 sa, 3 sa ve 1 sa önce (eksik varsa) · hafta programı belli olunca · admin kilidi yeniden açınca", prefs.reminders, (v, el) => setPref("reminders", v, el)),
     toggle("Hafta sonucu", "Hafta bitince birinci ve senin puanın", prefs.results, (v, el) => setPref("results", v, el)));
   paint();
 }

@@ -143,7 +143,7 @@ export function drawCard(spec) {
   if (spec.kicker) {
     ctx.fillStyle = c.accent;
     ctx.font = font(800, 38);
-    ctx.fillText(spec.kicker.toUpperCase(), PAD, y);
+    ctx.fillText(spec.kicker.toLocaleUpperCase("tr"), PAD, y);
     y += 82;
   }
   ctx.fillStyle = c.text;
@@ -346,7 +346,7 @@ const TITLE_ORDER = ["ucleme", "kahin", "derbi", "haftanin-adami", "tek-basina",
 
 /**
  * 2026 karnesi (devre arası, tek kart): sıran, ünvanın (en değerli rozetin), 2. yarı hedefi (bir üstteki fark ve kalan
- * 17 haftaya bölünmüş hali; lider için "liderliği koru").
+ * haftaya bölünmüş hali; lider için "liderliği koru").
  */
 export function yearCardSpec(model, player, now = Date.now()) {
   const season = seasonTable(model);
@@ -355,7 +355,7 @@ export function yearCardSpec(model, player, now = Date.now()) {
   const st = playerStats(model, player, now);
   const badge = TITLE_ORDER.map((id) => st.badges.find((b) => b.id === id && b.earned)).find(Boolean);
   const gap = oneAboveGap(season.rows, player);
-  const left = WEEKS - HALF_WEEK;
+  const left = Math.max(1, WEEKS - season.weeks.length);
   const goal = gap
     ? `${gap.above.join(", ")} ${gap.gap ? minus(gap.gap) : "eşit puan"} · haftada +${(Math.max(gap.gap, 1) / left).toFixed(1).replace(".", ",")}`
     : "Liderliği koru";

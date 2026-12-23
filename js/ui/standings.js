@@ -13,7 +13,7 @@
 //   son 5 hafta kutuları. Açılan ayrıntıya en iyi / en kötü takım ve "Haftalar ›" (Haftalar segmentinde o oyuncunun sütunu).
 //   Tablonun altında "Hafta hafta ›" (Haftalar segmenti; ui/history.js). Kış Kupası'nda biten turlar da açık (göster/gizle yok).
 // v8 düzeltme (inceleme): 2. katta sayı kalın, etiket küçük/soluk ("J +1" yerine "+1 joker"); kutuların anlamı tablo başlığında
-//   ("son 5 hafta · altın: en iyisi"); "Bir üstteki" satırı yok (fark sağda "lidere −x"); eşit puanda 2. sıra "eşit" (lider değil);
+//   ("son 5 hafta, altın en iyisi"; oynamadığı hafta zeminsiz "—"; ort: oynadığı hafta başına); "Bir üstteki" satırı yok (fark sağda "lidere −x"); eşit puanda 2. sıra "eşit" (lider değil);
 //   podyumda "Sen" değil ad; "Sezon tahmini" kartı tablonun altında. Açılan ayrıntı: başlıklı hafta şeridi (yalnız oynanan haftalar,
 //   boşluk yok), takım forması + kısa ad (kod değil), "kaçırılan maç" yok (2. katta "tahminsiz" zaten var).
 
@@ -21,7 +21,7 @@ import { MATCHES_PER_WEEK } from "../data.js";
 import { seasonTable } from "../scoring.js";
 import { seasonLocked } from "../lock.js";
 import {
-  secondHalfTable, secondHalfVisible, winterCup, nameIcons, honors, ROBOT, standingsView, standingsDetail, closedWeeks, weekDone,
+  secondHalfTable, secondHalfVisible, winterCup, nameIcons, honors, ROBOT, standingsView, standingsDetail, closedWeeks, weekDone, playedWeek,
 } from "../stats.js";
 import { h, s, playerBadge, honorMark, cupMark, icon, crownMark, crest } from "./dom.js";
 import { animateTable } from "./live.js";
@@ -41,12 +41,14 @@ function deltaMark(d) {
   return h("span", { class: "delta delta-same", title: "Değişmedi" }, "–");
 }
 
-/** Son 5 haftanın puanı: en iyi hafta dolu ve kalın, süren (kısmi) hafta kesik çerçeveli. Renk tek başına anlam taşımaz. */
-function formBoxes(model, form) {
+/** Son 5 haftanın puanı: en iyi hafta dolu ve kalın, süren (kısmi) hafta kesik çerçeveli, oynamadığı hafta zeminsiz "—". */
+function formBoxes(model, player, form) {
   if (!form.length) return null;
-  const best = Math.max(...form.map((f) => f.points));
-  return h("span", { class: "form", "aria-label": `Son ${form.length} hafta: ${form.map((f) => f.points).join(", ")}` },
+  const on = new Set(form.filter((f) => playedWeek(model, player, f.week)));
+  const best = Math.max(0, ...[...on].map((f) => f.points));
+  return h("span", { class: "form", "aria-label": `Son ${form.length} hafta: ${form.map((f) => (on.has(f) ? f.points : "oynamadı")).join(", ")}` },
     form.map((f) => {
+      if (!on.has(f)) return h("span", { class: "form-box is-none", title: `${f.week}. hafta: oynamadı` }, "—");
       const partial = isRunning(model, f.week);
       return h("span", {
         class: ["form-box", best > 0 && f.points === best ? "is-best" : null, partial ? "is-partial" : null],
@@ -66,20 +68,21 @@ function weekStrip(model, row, from = 1) {
   const n = last - first + 1;
   const W = 340, H = 46, padB = 13, padT = 2;
   const bw = W / n;
+  const played = (w) => playedWeek(model, row.player, w);
   const max = Math.max(1, ...weeks.map((w) => row.weekly[w]));
   const scale = (H - padB - padT) / max;
   const base = H - padB;
   const svg = s("svg", { viewBox: `0 0 ${W} ${H}`, class: "chart", role: "img",
-    "aria-label": `${row.player} hafta hafta puan: ${weeks.map((w) => `${w}. hafta ${row.weekly[w]}`).join(", ")}` });
+    "aria-label": `${row.player} hafta hafta puan: ${weeks.map((w) => `${w}. hafta ${played(w) ? row.weekly[w] : "oynamadı"}`).join(", ")}` });
   for (let w = first; w <= last; w++) {
     const x = (w - first) * bw + 1;
-    const has = Object.prototype.hasOwnProperty.call(row.weekly, w);
+    const has = Object.prototype.hasOwnProperty.call(row.weekly, w) && played(w);
     const p = has ? row.weekly[w] : 0;
     const partial = has && isRunning(model, w);
     const hgt = has ? Math.max(2, p * scale) : 2;
     svg.append(s("rect", { x, y: base - hgt, width: Math.max(1, bw - 2), height: hgt, rx: 1.5,
       class: has ? ["chart-bar", partial ? "is-partial" : null] : "chart-empty" },
-    s("title", null, `${w}. hafta: ${has ? `${p} puan${partial ? " (sürüyor)" : ""}` : "yok"}`)));
+    s("title", null, `${w}. hafta: ${has ? `${p} puan${partial ? " (sürüyor)" : ""}` : "oynamadı"}`)));
     if (w === first || w === last || w % 5 === 0) {
       svg.append(s("text", { x: x + (bw - 2) / 2, y: H - 2, class: "chart-label", "text-anchor": "middle" }, String(w)));
     }
@@ -183,7 +186,7 @@ function rowDetail(app, r, from) {
   const kv = (label, value) => h("li", { class: "kv" }, h("b", null, value), h("span", null, label));
   const items = [
     d.best ? kv(`en iyi (${d.best.week}. hf)`, String(d.best.points)) : null,
-    d.avg !== null ? kv("ortalama/hafta", num(d.avg.toFixed(1))) : null,
+    d.avg !== null ? kv("oynadığı hafta ort.", num(d.avg.toFixed(1))) : null,
     d.exactPct !== null ? kv("tam skor", `%${d.exactPct}`) : null,
     d.bestTeam ? teamKv(d.bestTeam, "en iyi") : null,
     d.worstTeam ? teamKv(d.worstTeam, "en kötü") : null,
@@ -238,7 +241,7 @@ function pointsTable(app, view, { animate, from = 1, icons }) {
       h("span", { class: "c-rank" }, "#"),
       h("span", { class: "c-name" }, "Oyuncu"),
       h("span", { class: "c-pts", title: crit.full || null }, crit.head),
-      h("span", { class: "thead-l2" }, "kutular: son 5 hafta · ", h("b", { class: "thead-best" }, "altın"), " en iyisi")));
+      h("span", { class: "thead-l2" }, "ort: oynadığı haftalar · kutular: son 5, ", h("b", { class: "thead-best" }, "altın"), " en iyisi")));
   const last5 = (view.weeks || []).slice(-5);
   const rowEls = {}, valEls = {};
   for (const r of rows) {
@@ -252,7 +255,7 @@ function pointsTable(app, view, { animate, from = 1, icons }) {
     const btn = h("button", {
       type: "button",
       "aria-label": `${r.rank}. ${r.player}, ${crit.head} ${r.value}, ${behindText(r, r === rows[0])}; `
-        + `${r.exact} tam, ${r.outcome} taraf, ${r.missed} tahminsiz, hafta ortalaması ${fmt1(r.avgWeek)}`
+        + `${r.exact} tam, ${r.outcome} taraf, ${r.missed} tahminsiz, oynadığı hafta ortalaması ${fmt1(r.avgWeek)}`
         + `${view.jokerActive ? `, joker +${r.jokerExtra}` : ""}${r.move ? `; ${Math.abs(r.move)} sıra ${r.move > 0 ? "yükseldi" : "düştü"}` : ""}`,
       class: ["trow", "trow2", byPoints ? RANK_CLASS[r.rank - 1] || null : null, me ? "is-me" : null, open ? "is-open" : null],
       "aria-expanded": open ? "true" : "false",
@@ -265,7 +268,7 @@ function pointsTable(app, view, { animate, from = 1, icons }) {
       h("span", { class: "c-pts" }, val, h("span", { class: "trow-behind" }, behindText(r, r === rows[0]))),
       h("span", { class: "trow-l2", "aria-hidden": "true" },
         h("span", { class: "l2-facts" }, facts.map((f) => h("span", { class: "l2-f" }, h("b", null, f.v), h("span", { class: "l2-k" }, f.k)))),
-        formBoxes(model, form)));
+        formBoxes(model, r.player, form)));
     rowEls[r.player] = btn;
     table.append(btn);
     if (open) table.append(rowDetail(app, r, from));

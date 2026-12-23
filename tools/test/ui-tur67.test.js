@@ -2,11 +2,12 @@
 // bildirim kartının 7 gün kuralı, Puan segmentlerinde Süper Lig.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { atSuffix, closeText, closeCountdown, whenShort, whenFull, shortName } from "../../js/ui/lig.js";
+import { atSuffix, closeText, closeCountdown, whenShort, whenFull, shortName, daysUntil } from "../../js/ui/lig.js";
 import { fmtKickoff } from "../../js/ui/dom.js";
 import { matchOrder, urgency, SOON_MS, URGENT_MS } from "../../js/ui/predict.js";
 import { pushCardDue, PUSH_AGAIN_MS } from "../../js/ui/moments.js";
-import { weekCloseInfo } from "../../js/lock.js";
+import { weekCloseInfo, weekRuleText, closeRuleText } from "../../js/lock.js";
+import { rulesList } from "../../js/ui/settings.js";
 import { createDemoStore } from "../../js/store-demo.js";
 
 const at = (iso) => Date.parse(iso);
@@ -43,7 +44,19 @@ test("kapanış metni: açık hafta geri sayım, kapanmış '· 19:00', tentatif
   const tent = closeText(weekCloseInfo(m17, 17, t17));
   assert.equal(tent.tentative, true);
   assert.equal(tent.text(t17), "Tahminler en geç 15 Oca Cum 19:00'da kapanır", "tarih + gün; 'en geç' (kesin değil)");
-  assert.equal(closeText(weekCloseInfo(m17, 17, t17), { short: true }).text(t17), "En geç 15 Oca Cum 19:00'da kapanır");
+  assert.equal(closeText(weekCloseInfo(m17, 17, t17), { short: true }).text(t17), "En geç 15 Oca 19:00", "dar satır: kupa çipiyle telefona sığsın");
+  // tentatif kapanışa 24 saatten az kala normal geri sayım
+  const son = at("2027-01-15T18:50:00+03:00");
+  assert.equal(tent.text(at("2027-01-14T18:59:00+03:00")), "Tahminler en geç 15 Oca Cum 19:00'da kapanır");
+  assert.equal(tent.text(at("2027-01-14T20:00:00+03:00")), "Tahminler 23 sa 0 dk sonra kapanıyor");
+  assert.equal(tent.text(son), "Tahminler 10 dk sonra kapanıyor");
+  // kural cümlesi: 17. hafta saati kesin olmayan maça bağlı, 16. hafta genel kural (6. turdaki gibi)
+  assert.equal(weekRuleText(m17, 17, t17), "Saatler belli olmazsa ilk maç gününden 2 gün önce 19:00'da kapanır.");
+  assert.equal(weekRuleText(model, 16, now), closeRuleText(model));
+  assert.ok(rulesList(m17, t17).find(([k]) => k === "Kilit")[1].endsWith(weekRuleText(m17, 17, t17)), "Kurallar > Kilit istisnayı da yazar");
+  // takvim günü farkı (İstanbul), yukarı yuvarlama değil
+  assert.equal(daysUntil(at("2027-01-15T19:00:00+03:00"), at("2026-12-23T12:00:00+03:00")), 23);
+  assert.equal(daysUntil(at("2027-01-15T00:30:00+03:00"), at("2027-01-14T23:30:00+03:00")), 1);
   assert.equal(closeText({ at: null }).state, "unknown");
 });
 

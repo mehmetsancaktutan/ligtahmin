@@ -6,10 +6,10 @@
 //   erken kesin kickoff'undan 1 saat önce kapanır; tentatif saatli hafta ilk tentatif günün 2 gün öncesi 19:00 (İstanbul) ile
 //   bunun erkeninde. 14. iş: admin son saati varsa kapanış ODUR (erken ya da geç; başlayan maç kendi saatinde kilitlenir). Hatırlatma haftanın kapanışına göre, üç kademe:
 //     "24"  kapanıştan 24 saat önce — o hafta hiç tahmini olmayana
-//     "2"   kapanıştan 2 saat önce  — eksik tahmini ya da (kurallar haftasında, derbi olmayan açık maç varken) jokeri olmayana
-//     "son" kapanıştan 30 dk önce  — hâlâ eksik olana ("Son çağrı")
-//   Her kademe kullanıcı başına hafta başına bir kez (anahtar hatirlat:<user>:<hafta>:<24|2|son>). Daha acil kademe başladıysa
-//   önceki kademe artık gönderilmez. Sessiz saat (23:00–09:00) "24" ve "2"yi engeller: denk gelirse sessiz saat başlamadan
+//     "3"   kapanıştan 3 saat önce  — eksik tahmini ya da (kurallar haftasında, derbi olmayan açık maç varken) jokeri olmayana
+//     "son" kapanıştan 1 saat önce  — hâlâ eksik olana ("Son çağrı")
+//   Her kademe kullanıcı başına hafta başına bir kez (anahtar hatirlat:<user>:<hafta>:<24|3|son>). Daha acil kademe başladıysa
+//   önceki kademe artık gönderilmez. Sessiz saat (23:00–09:00) "24" ve "3"ü engeller: denk gelirse sessiz saat başlamadan
 //   önceki son turda (22:50'den itibaren) gönderilir; "son" sessiz saatte de gider. İki tarafı dolu olmayan (yarım) tahmin
 //   eksik sayılır (puanlanmaz). Sonucu girilmiş ve ertelenen/iptal maç "eksik" sayılmaz.
 // - 13. iş, kapanış ayarı (app_settings close_mode / close_before_min; index.ts okur, closeRuleFrom; js/lock.js closeRule ve
@@ -19,7 +19,7 @@
 //   olmayan maç haftanın saatli maçlarının en geç adayında). "mac" kipinde hatırlatma KAPANIŞ GRUBU başına (aynı anda kapanan
 //   açık maçlar: sonuçsuz, damgasız, ertelenmemiş/iptal/yarıda kalmamış, kapanışı gelmemiş):
 //     "24"  yalnız haftanın ilk açık grubuna göre, o hafta hiç tahmini olmayana (anahtar hatirlat:<user>:<hafta>:24 — haftada bir)
-//     "2" / "son"  her grup için, o grubun maçlarından eksiği olana (anahtar hatirlat:<user>:<hafta>:<2|son>:<kapanış dakikası>);
+//     "3" / "son"  her grup için, o grubun maçlarından eksiği olana (anahtar hatirlat:<user>:<hafta>:<3|son>:<kapanış dakikası>);
 //           eksiği yoksa yalnız haftanın SON açık grubunda (son şans) jokeri olmayana "jokerini seçmedin".
 //   Metin: tek maç "GS–FB 19:30'da kapanıyor", çok maç "2 maç 19:30'da kapanıyor", ilk 24 saat "İlk maç yarın 19:30'da
 //   kapanıyor · 9 maç eksik", yalnız joker "Son maç 19:30'da kapanıyor · jokerini seçmedin". Sessiz saat kuralı aynı.
@@ -58,10 +58,10 @@ export const REMINDER_WINDOW_MIN = 120;
 export const CLOSE_BEFORE_MS = 60 * 60 * 1000;          // varsayılan kapanış: ilk kesin maçtan 1 saat önce (13. iş: ayarlı)
 export const TENTATIVE_DAYS_BEFORE = 2;                 // tentatif hafta: ilk tentatif gün − 2 gün …
 export const TENTATIVE_CLOSE_HOUR = 19;                 // … 19:00 İstanbul
-export const REMINDER_TIERS = ["24", "2", "son"] as const;
+export const REMINDER_TIERS = ["24", "3", "son"] as const;
 export type ReminderTier = typeof REMINDER_TIERS[number];
 /** Kademenin kapanıştan önceki süresi (ms). */
-export const TIER_BEFORE_MS: Record<ReminderTier, number> = { "24": 24 * 3_600_000, "2": 2 * 3_600_000, son: 30 * 60_000 };
+export const TIER_BEFORE_MS: Record<ReminderTier, number> = { "24": 24 * 3_600_000, "3": 3 * 3_600_000, son: 3_600_000 };
 /** Sessiz saate denk gelen kademe, sessiz saat başlamadan bu kadar önce gönderilmeye başlar (cron 5 dakikada bir). */
 export const QUIET_LEAD_MS = 10 * 60_000;
 export const PROGRAM_RECENT_HOURS = 48;
@@ -421,7 +421,7 @@ export function quietStartFor(at: number): number | null {
   return startDay * DAY_MS + QUIET_FROM_H * 3_600_000 - IST_OFFSET_MS;
 }
 
-/** Kademenin gönderilmeye başladığı an: kapanış − süre; "24" ve "2" sessiz saate denk gelirse sessiz saatten hemen önce. */
+/** Kademenin gönderilmeye başladığı an: kapanış − süre; "24" ve "3" sessiz saate denk gelirse sessiz saatten hemen önce. */
 export function tierStartMs(closeMs: number, tier: ReminderTier): number {
   const nominal = closeMs - TIER_BEFORE_MS[tier];
   if (tier === "son") return nominal;
@@ -432,7 +432,7 @@ export function tierStartMs(closeMs: number, tier: ReminderTier): number {
 /** Şu an hangi kademe (en acil başlamış olan) geçerli; hafta kapandıysa ya da 24 saatlik kademe başlamadıysa null. */
 export function currentTier(closeMs: number, now: number): ReminderTier | null {
   if (now >= closeMs) return null;
-  for (const t of ["son", "2", "24"] as const) if (now >= tierStartMs(closeMs, t)) return t;
+  for (const t of ["son", "3", "24"] as const) if (now >= tierStartMs(closeMs, t)) return t;
   return null;
 }
 
@@ -535,7 +535,7 @@ export function lateWeeks(
 /** "mac" kipinde (ve geç son saatli haftada) hatırlatma yuvası: bir haftanın aynı anda kapanan açık maçları ve şu anki kademesi. */
 export interface ReminderSlot {
   week: number; closeMs: number; tier: ReminderTier;
-  /** Eksik sayılacak maçlar: "24"te haftanın bütün açık maçları, "2"/"son"da yalnız bu grubun maçları. */
+  /** Eksik sayılacak maçlar: "24"te haftanın bütün açık maçları, "3"/"son"da yalnız bu grubun maçları. */
   idxs: number[];
   /** Haftanın son açık grubu (jokerin son şansı). */
   last: boolean;
@@ -568,7 +568,7 @@ export function macSlots(
   return out.sort((a, b) => a.closeMs - b.closeMs || a.week - b.week);
 }
 
-/** "mac" kipinde yuva anahtarı: "24" haftada bir (hatirlat:<user>:<hafta>:24); "2"/"son" kapanış dakikasıyla. */
+/** "mac" kipinde yuva anahtarı: "24" haftada bir (hatirlat:<user>:<hafta>:24); "3"/"son" kapanış dakikasıyla. */
 export function slotKey(userId: string, week: number, tier: ReminderTier, closeMs: number): string {
   return tier === "24" ? reminderKey(userId, week, tier) : `${reminderKey(userId, week, tier)}:${Math.floor(closeMs / 60_000)}`;
 }

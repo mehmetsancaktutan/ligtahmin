@@ -2,7 +2,7 @@
 // Yalnız aynı kökenli GET istekleri önbelleğe girer (önce ağ, olmazsa önbellek). Supabase ve diğer
 // kökenler (veri, giriş, supabase-js) hiç önbelleklenmez. Sürüm değişince eski önbellek silinir.
 
-const VERSION = "tahmin-v14-1";   // 14. iş: admin yetkileri (kilidi aç, tahmin düzelt, maç saati). Önceki: v13-1 (tahmin kapanışı ayarı), v11-1 (11. tur genel kontrol), v10-2 (Supabase bağlandı, derbiye joker yok)
+const VERSION = "tahmin-v15-1";   // 15. iş: gerçek veriyle ekran düzeltmeleri, yerel fontlar, hatırlatma 24/3/1 saat. Önceki: v14-1 admin yetkileri (kilidi aç, tahmin düzelt, maç saati). Önceki: v13-1 (tahmin kapanışı ayarı), v11-1 (11. tur genel kontrol), v10-2 (Supabase bağlandı, derbiye joker yok)
 // Uygulamanın açılması için gereken her dosya (sayfa, stil, BÜTÜN modüller, ikonlar). Kurulumda hepsi birden önbelleğe girer;
 // biri bile inmezse kurulum başarısız olur ve eski sürüm (tam önbelleğiyle) çalışmaya devam eder, tarayıcı sonra yeniden dener.
 // Modül eklenince/silinince bu liste de değişmeli: tools/test/static.test.js js/ ve css/ altındaki dosyalarla karşılaştırır.
@@ -10,6 +10,7 @@ const SHELL = [
   "./",
   "./index.html",
   "./manifest.webmanifest",
+  "./css/fonts.css",
   "./css/themes.css",
   "./css/app.css",
   "./js/app.js", "./js/config.js", "./js/data-history.js", "./js/data-teams.js", "./js/data.js", "./js/demo-real.js",
@@ -19,6 +20,10 @@ const SHELL = [
   "./js/ui/admin.js", "./js/ui/admin-tools.js", "./js/ui/dom.js", "./js/ui/h2h.js", "./js/ui/history.js", "./js/ui/lig.js", "./js/ui/live.js",
   "./js/ui/login.js", "./js/ui/moments.js", "./js/ui/predict.js", "./js/ui/season.js", "./js/ui/settings.js",
   "./js/ui/share.js", "./js/ui/standings.js", "./js/ui/stats.js", "./js/ui/viz.js",
+  "./fonts/barlow-400-latin-ext.woff2", "./fonts/barlow-400-latin.woff2", "./fonts/barlow-500-latin-ext.woff2", "./fonts/barlow-500-latin.woff2",
+  "./fonts/barlow-600-latin-ext.woff2", "./fonts/barlow-600-latin.woff2", "./fonts/barlow-700-latin-ext.woff2", "./fonts/barlow-700-latin.woff2",
+  "./fonts/barlow-condensed-500-latin-ext.woff2", "./fonts/barlow-condensed-500-latin.woff2", "./fonts/barlow-condensed-600-latin-ext.woff2", "./fonts/barlow-condensed-600-latin.woff2",
+  "./fonts/barlow-condensed-700-latin-ext.woff2", "./fonts/barlow-condensed-700-latin.woff2", "./fonts/barlow-condensed-800-latin-ext.woff2", "./fonts/barlow-condensed-800-latin.woff2",
   "./icons/favicon-64.png", "./icons/icon-192.png", "./icons/icon-512.png", "./icons/icon-maskable-512.png",
   "./icons/apple-touch-icon.png", "./icons/badge-96.png",
 ];
@@ -53,7 +58,7 @@ self.addEventListener("fetch", (event) => {
   const req = event.request;
   if (req.method !== "GET") return;
   const url = new URL(req.url);
-  if (url.origin !== self.location.origin) return;   // Supabase, yazı tipi, CDN: dokunma
+  if (url.origin !== self.location.origin) return;   // Supabase, CDN: dokunma
   // no-cache: tarayıcının HTTP önbelleği (GitHub Pages max-age=600) yeniden doğrulanır; yayından hemen sonra
   // yeni index/app.js ile eski bir modül karışmaz (değişmemişse 304, ucuz).
   event.respondWith(

@@ -44,7 +44,7 @@ test("HTML'e ham metin basılmıyor (innerHTML / insertAdjacentHTML / document.w
   }
 });
 
-test("dış adresler yalnız Google Fonts ve sabit sürümlü supabase-js (yalnız config.js'te)", () => {
+test("dış adres yalnız sabit sürümlü supabase-js; fontlar yerel (yalnız config.js'te)", () => {
   for (const p of sources) {
     for (const m of read(p).matchAll(/https?:\/\/[^\s"'()<>`]+/g)) {
       const url = m[0];
@@ -55,7 +55,7 @@ test("dış adresler yalnız Google Fonts ve sabit sürümlü supabase-js (yaln�
       }
       // config.js'teki adres deseni (supabase.co) yorum/regex olarak geçebilir
       if (basename(p) === "config.js" && /supabase\\?\.co/.test(url)) continue;
-      assert.match(url, /^https:\/\/fonts\.(googleapis|gstatic)\.com/, `${p}: ${url}`);
+      assert.fail(`${p}: beklenmeyen dış adres ${url}`);
     }
   }
 });

@@ -14,6 +14,8 @@ export const reducedMotion = () => {
 };
 
 export const fmt1 = (x) => (x === null || x === undefined || !Number.isFinite(x) ? "–" : x.toFixed(1).replace(".", ","));
+/** Eksen sayısı: ondalık virgül ("2,5"). */
+export const fmtAxis = (v) => String(v).replace(".", ",");
 export const pct = (x) => (x === null || x === undefined ? "–" : `%${Math.round(x * 100)}`);
 
 /** Sıralı rampa basamağı (1..6) — t: 0..1. */
@@ -81,7 +83,7 @@ export function tableView(headers, rows, caption) {
       h("tbody", null, rows.map((r) => h("tr", null, r.map((x, i) => (i === 0 ? cell("th", x) : cell("td", x))))))));
 }
 
-/** İnce (8px) ya da uzun (24px) bölünmüş çubuk. parts: [{label, value, color}] — sıfır parça çizilmez. */
+/** İnce (8px) ya da uzun (24px) bölünmüş çubuk. parts: [{label, value, color, text?, short?}] — sıfır parça çizilmez; dar dilimde short. */
 export function segBar(parts, { tall = false, label = "" } = {}) {
   const total = parts.reduce((a, p) => a + (p.value || 0), 0);
   const bar = h("span", {
@@ -93,7 +95,7 @@ export function segBar(parts, { tall = false, label = "" } = {}) {
     if (!p.value) continue;
     const share = p.value / total;
     const seg = h("span", { class: "seg-part", style: { flexGrow: String(p.value), background: p.color }, title: `${p.label}: ${p.text ?? p.value}` });
-    if (tall && share >= 0.16) seg.append(h("span", { class: "seg-txt", style: { color: p.ink || "#ffffff" } }, p.text ?? String(p.value)));
+    if (tall && share >= 0.16) seg.append(h("span", { class: "seg-txt", style: { color: p.ink || "#ffffff" } }, (share < 0.32 && p.short) || (p.text ?? String(p.value))));
     bar.append(seg);
   }
   return bar;
@@ -119,6 +121,48 @@ export function hBars(rows, { max, ref = null, labelW = 92, inline = false } = {
       h("span", { class: "hbar-ref-label" }, ref.label)));
   }
   return list;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Çubukların gelişi (İstatistik): görünüme girince BİR KEZ 320 ms ölçeklenir (sıra gecikmesiyle en çok 400 ms). Çubuk her zaman
+// dolu çizilir; hareket yalnız üstüne oynatılır (element.animate) — gözlemci, animasyon ya da hareket izni yoksa dolu kalır.
+const GROW_ROWS = ".hbar, .dv-row, .mixrow, .cs-bias, .jd-part, .big, .cc";
+const GROW_BARS = ".hbar-fill, .dv-bar, .big-bar > span, .mini-bar > i, .seg, .cc-bar";
+const GROW_X = [{ transform: "scaleX(0)" }, { transform: "scaleX(1)" }];
+const GROW_Y = [{ transform: "scaleY(0)" }, { transform: "scaleY(1)" }];
+const GROW_CLIP = [{ clipPath: "inset(0 100% 0 0)" }, { clipPath: "inset(0 0 0 0)" }];   // yazılı bölünmüş çubuk: yazı ezilmesin
+const grown = new Set();
+let growObserver = null;
+
+/** root: ekrana konacak görünüm; scope: aynı içeriğin anahtarı (segment + oyuncu) — yeniden çizimde tekrar oynamaz. */
+export function growBars(root, scope) {
+  growObserver?.disconnect();
+  growObserver = null;
+  if (reducedMotion() || typeof IntersectionObserver !== "function" || typeof requestAnimationFrame !== "function") return;
+  const rows = [...root.querySelectorAll(GROW_ROWS)]
+    .map((el, k) => ({ el, key: `${scope}|${el.closest("section")?.getAttribute("aria-label") || ""}|${k}` }))
+    .filter((r) => !grown.has(r.key));
+  const play = ({ el, key }, order) => {
+    grown.add(key);
+    for (const bar of el.querySelectorAll(GROW_BARS)) {
+      bar.animate?.(bar.matches(".cc-bar") ? GROW_Y : bar.matches(".seg") ? GROW_CLIP : GROW_X,
+        { duration: 320, delay: Math.min(80, order * 20), easing: "ease-out", fill: "backwards" });
+    }
+  };
+  requestAnimationFrame(() => {      // ilk boyamadan önce: görünenler hemen, ötekiler görünüme girince
+    if (!root.isConnected) return;
+    const byEl = new Map(rows.map((r) => [r.el, r]));
+    const io = new IntersectionObserver((entries) => {
+      entries.filter((e) => e.isIntersecting).forEach((e, k) => { io.unobserve(e.target); play(byEl.get(e.target), k); });
+    }, { rootMargin: "0px 0px 16px 0px" });
+    growObserver = io;
+    let order = 0;
+    for (const r of rows) {
+      const box = r.el.getBoundingClientRect();
+      if (box.top < innerHeight && box.bottom > 0) play(r, order++);
+      else io.observe(r.el);
+    }
+  });
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -158,7 +202,7 @@ export function lineChart(opts) {
   const bottom = invert ? yMax : yMin;
   const x = (k) => padL + (n <= 1 ? (W - padL - padR) / 2 : (k * (W - padL - padR)) / (n - 1));
   const y = (v) => padT + ((invert ? v - top : top - v) / Math.max(1e-9, Math.abs(top - bottom))) * (H - padT - padB);
-  const yFmt = opts.yFmt || ((v) => String(v));
+  const yFmt = opts.yFmt || fmtAxis;
 
   const svg = s("svg", { viewBox: `0 0 ${W} ${H}`, class: "lc", role: "img", "aria-label": aria });
   // ızgara + tek eksen (sol)
@@ -252,7 +296,7 @@ export function lineChart(opts) {
  * Sütun grafiği (tek seri, tek renk). values: [sayı|null], labels: [x etiketi], tip(k) -> {title, rows}.
  * Sütun ≤ 24px, veri ucu 4px yuvarlak, taban kare; ref: {value, label} kesikli referans çizgisi.
  */
-export function columnChart({ labels, values, tip, ref = null, height = 130, aria = "Sütun grafik", yFmt = (v) => String(v), labelEvery = 0, hi = -1, partial = [] }) {
+export function columnChart({ labels, values, tip, ref = null, height = 130, aria = "Sütun grafik", yFmt = fmtAxis, labelEvery = 0, hi = -1, partial = [] }) {
   const W = 340, H = height, padL = 26, padR = 8, padT = 12, padB = 18;
   const n = values.length;
   const max = Math.max(1, ...values.filter(Number.isFinite), ref?.value ?? 0);

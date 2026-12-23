@@ -629,7 +629,13 @@ export function createSupabaseStore({ client, now = () => Date.now(), userAgent 
       if (res?.error) {
         const e = toStoreError(res.error, "Giriş yapılamadı.");
         if (e.code === "NETWORK") throw e;
-        throw new StoreError("AUTH", "Şifre yanlış");
+        // yalnız geçersiz bilgi "Şifre yanlış" (AUTH: app.js bu kodu hep öyle yazar); diğerleri kendi nedeniyle
+        const code = String(res.error.code ?? "");
+        const status = Number(res.error.status ?? 0);
+        if (code === "invalid_credentials" || /invalid login credentials/i.test(String(res.error.message ?? ""))) throw new StoreError("AUTH", "Şifre yanlış");
+        if (status === 429) throw new StoreError("RATE", "Çok fazla deneme, birkaç dakika sonra dene");
+        if (status >= 500) throw new StoreError("SERVER", "Sunucu yanıt vermedi, tekrar dene");
+        throw new StoreError("SERVER", "Giriş yapılamadı.");
       }
       sess = undefined; sessUid = null; model = null;
       return session();

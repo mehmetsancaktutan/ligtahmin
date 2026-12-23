@@ -25,6 +25,7 @@ test("sw.js: açılış için gereken bütün dosyalar kurulumda önbelleğe gir
     ...readdirSync(join(ROOT, "css")).filter((f) => f.endsWith(".css")).map((f) => `./css/${f}`),
     ...readdirSync(join(ROOT, "js")).filter((f) => f.endsWith(".js")).map((f) => `./js/${f}`),
     ...readdirSync(join(ROOT, "js", "ui")).filter((f) => f.endsWith(".js")).map((f) => `./js/ui/${f}`),
+    ...readdirSync(join(ROOT, "fonts")).filter((f) => f.endsWith(".woff2")).map((f) => `./fonts/${f}`),
     ...readdirSync(join(ROOT, "icons")).filter((f) => f.endsWith(".png")).map((f) => `./icons/${f}`),
   ];
   assert.deepEqual([...shell].sort(), [...new Set(want)].sort());

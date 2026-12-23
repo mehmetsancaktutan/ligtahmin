@@ -10,7 +10,7 @@ import {
 } from "../league.js";
 import { h, crest, modal, icon, fmtKickoff } from "./dom.js";
 import { lineChart, tableView, hBars, vizBlock } from "./viz.js";
-import { closeRuleText, reopenInfo } from "../lock.js";
+import { weekRuleText, reopenInfo } from "../lock.js";
 
 const DAY = 86400000;
 const IST = 3 * 3600000;
@@ -36,6 +36,8 @@ const DAY_SHORT = fmt({ day: "numeric", month: "short" });
 const WD = fmt({ weekday: "short" });
 const DATE_Y = fmt({ day: "numeric", month: "short", year: "numeric" });
 const istDay = (ms) => Math.floor((ms + IST) / DAY);
+/** İki an arasındaki İstanbul takvim günü farkı (23 Ara 12:00 → 15 Oca 19:00 = 23). */
+export const daysUntil = (ms, now) => istDay(ms) - istDay(now);
 
 /** "19:00" (İstanbul). */
 export const hhmm = (ms) => (HM ? HM.format(new Date(ms)) : new Date(ms + IST).toISOString().slice(11, 16));
@@ -115,16 +117,18 @@ export function closeText(info, { short = false } = {}) {
     };
   }
   // saat kesin değilse geri sayım yanıltır ve kapanış yalnız bir üst sınırdır: "en geç" + tarih, gün ve saat
-  // (kesinleşince geri sayım). Maçların gerçek saati gelince kapanış öne kayabilir.
+  // (kesinleşince geri sayım). Maçların gerçek saati gelince kapanış öne kayabilir. Son 24 saatte normal geri sayım.
+  const count = (now) => (at - now > 0 ? (mac && short ? `${lead}${closeCountdown(at - now)}` : `${lead}${closeCountdown(at - now)} sonra kapanıyor`)
+    : mac ? `${short ? "K" : "Sıradaki maç k"}apandı` : `${short ? "K" : "Tahminler k"}apandı`);
   if (info.source === "tentative") {
     const tlead = mac ? (short ? "Sıradaki en geç" : "Sıradaki maç en geç") : short ? "En geç" : "Tahminler en geç";
-    return { state: "open", tentative: true, text: () => `${tlead} ${whenFull(at)}${atSuffix(hhmm(at))} kapanır` };
+    const abs = short ? `${tlead} ${DAY_SHORT ? `${DAY_SHORT.format(new Date(at))} ` : ""}${hhmm(at)}` : `${tlead} ${whenFull(at)}${atSuffix(hhmm(at))} kapanır`;
+    return { state: "open", tentative: true, text: (now) => (at - now <= DAY ? count(now) : abs) };
   }
   return {
     state: "open", tentative: false,
     // dar satırda (admin, kupa çipi) maç kipi kısa: "Sıradaki 1 sa 20 dk" (375 px'te ek çiple tek satır)
-    text: (now) => (at - now > 0 ? (mac && short ? `${lead}${closeCountdown(at - now)}` : `${lead}${closeCountdown(at - now)} sonra kapanıyor`)
-      : mac ? `${short ? "K" : "Sıradaki maç k"}apandı` : `${short ? "K" : "Tahminler k"}apandı`),
+    text: count,
   };
 }
 
@@ -448,7 +452,7 @@ export function openWeekProgram(app, week, { progress = null } = {}) {
   const body = h("div", { class: "program" },
     h("p", { class: ["pg-close", re || ct.state === "open" ? "is-open" : null] },
       icon(re ? "unlock" : ct.state === "closed" ? "lock" : "season", 18), h("span", null, closeLine)),
-    prog ? h("p", { class: ["pg-prog", prog.done === prog.total ? "is-full" : null] }, icon("check", 16),
+    prog ? h("p", { class: ["pg-prog", prog.done === prog.total ? "is-full" : null] }, prog.done === prog.total ? icon("check", 16) : null,
       h("span", null, `Tahminin: ${prog.done}/${prog.total}${prog.done === prog.total ? " tamam" : ` · ${prog.total - prog.done} eksik`}`)) : null,
     p.days.map((d) => {
       const tent = d.matches.every((m) => m.tentative);
@@ -459,7 +463,7 @@ export function openWeekProgram(app, week, { progress = null } = {}) {
     p.unknown.length ? h("section", { class: "pg-day" },
       h("h3", { class: "pg-day-k" }, "Saati bilinmeyen"),
       h("ul", { class: "pg-list" }, p.unknown.map(programRow))) : null,
-    h("p", { class: "fine" }, closeRuleText(app.state.model)));
+    h("p", { class: "fine" }, weekRuleText(app.state.model, week, now)));
   modal({ title: `${week}. hafta programı`, body, dismissable: true });
 }
 
