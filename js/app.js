@@ -599,7 +599,8 @@ function stopLive() {
 }
 
 function scheduleReload(delay = LIVE_DEBOUNCE) {
-  if (state.mode !== "supabase" || state.needLogin || state.store !== liveStore) return;
+  // liveStore yokken (açılış sürüyor: kütüphane iniyor) yenileme yok; ilk yükleme start() işi, yarıda kaldıysa retryStart()
+  if (state.mode !== "supabase" || state.needLogin || !state.model || !liveStore || state.store !== liveStore) return;
   clearTimeout(liveTimer);
   liveTimer = setTimeout(reloadLive, delay);
 }
@@ -616,6 +617,7 @@ async function reloadLive() {
 }
 
 async function loadModel({ pickWeek = false, quiet = false } = {}) {
+  if (!state.store) return;   // açılış daha bitmedi: start() yükleyecek
   try {
     state.model = await state.store.load();
     state.loadError = null;
@@ -1204,8 +1206,17 @@ async function startSupabase() {
   await afterLogin(sess);
 }
 
+let starting = false;
+/** Açılış yarıda kaldıysa (kopuk internet) bağlantı gelince ya da uygulamaya dönünce kendiliğinden yeniden dener. */
+function retryStart() {
+  if (state.loadError && !state.model && !state.needLogin && !starting && navigator.onLine !== false) start();
+}
+
 async function start() {
+  if (starting) return;
+  starting = true;
   state.loadError = null;
+  if (!state.model) render();   // "Tekrar dene"den sonra eski hata yerine "Yükleniyor…"
   try {
     if (state.mode === "supabase") await startSupabase();
     else await startDemo();
@@ -1213,6 +1224,8 @@ async function start() {
     state.loadError = err instanceof StoreError ? err.message : "Bağlantı kurulamadı. İnternetini kontrol et.";
     state.store ??= { mode: state.mode, readOnly: true };
     render();
+  } finally {
+    starting = false;
   }
 }
 
@@ -1226,13 +1239,14 @@ function init() {
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) return;
     tick();
+    retryStart();
     scheduleReload(50);   // arka plandayken kaçırılan değişiklikler
     // ana ekran uygulaması yeniden yüklenmeden devam eder: yeni sürüm var mı bak (11. tur)
     updateServiceWorker();
     if (swReloadPending) reloadForNewVersion();
   });
   watchNewVersion();
-  window.addEventListener("online", () => { state.netOk = true; renderStatusChip(); scheduleReload(50); });
+  window.addEventListener("online", () => { state.netOk = true; renderStatusChip(); retryStart(); scheduleReload(50); });
   window.addEventListener("offline", () => { state.netOk = false; renderStatusChip(); });
   setInterval(tick, 20000);
   closeModal();

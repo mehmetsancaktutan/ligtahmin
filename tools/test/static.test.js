@@ -53,6 +53,8 @@ test("dış adres yalnız sabit sürümlü supabase-js; fontlar yerel (yalnız c
         assert.equal(basename(p), "config.js", `${p}: supabase-js adresi yalnız config.js'te`);
         continue;
       }
+      // index.html: yalnız erken bağlantı (preconnect), kütüphanenin ve veritabanının kökeni
+      if (basename(p) === "index.html" && ["https://esm.sh", config.SUPABASE_URL].includes(url)) continue;
       // config.js'teki adres deseni (supabase.co) yorum/regex olarak geçebilir
       if (basename(p) === "config.js" && /supabase\\?\.co/.test(url)) continue;
       assert.fail(`${p}: beklenmeyen dış adres ${url}`);
