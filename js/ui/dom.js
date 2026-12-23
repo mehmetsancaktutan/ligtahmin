@@ -1,7 +1,7 @@
 // DOM yardımcıları. Dışarıdan gelen hiçbir değer HTML olarak yorumlanmaz:
 // metinler textContent / createTextNode ile girer; HTML dizesi hiç basılmaz.
 
-import { CLUBS, PLAYER_TEAM, TEAM_COLORS, INPUT_MAX } from "../data.js";
+import { CLUBS, playerTeam, TEAM_COLORS, INPUT_MAX } from "../data.js";
 
 /**
  * h("div", {class: "x", onclick: fn, "aria-label": "..."}, "metin", çocukEleman, [liste], null)
@@ -55,13 +55,17 @@ export function clear(el) {
 
 // ---------- Oyuncu rozeti: tuttuğu takımın forması (yazının yanında; yazı düz zeminde kalır) ----------
 export function teamColors(player) {
-  return TEAM_COLORS[PLAYER_TEAM[player]] || ["#888888", "#bbbbbb"];
+  return TEAM_COLORS[playerTeam(player)] || ["#888888", "#bbbbbb"];
 }
 
 /** Forma deseni: Galatasaray yarım yarım, diğerleri dikey çubuklu. Şekli CSS verir (.pbadge clip-path). */
 export function playerBadge(player, size = "sm") {
-  const [c1, c2] = teamColors(player);
-  const team = PLAYER_TEAM[player];
+  return kitBadge(playerTeam(player), size);
+}
+
+/** Takım koduyla forma rozeti (admin forma seçicisi). */
+export function kitBadge(team, size = "sm") {
+  const [c1, c2] = TEAM_COLORS[team] || ["#888888", "#bbbbbb"];
   const kit = team === "gs"
     ? `linear-gradient(90deg, ${c1} 0 50%, ${c2} 50% 100%)`
     : `repeating-linear-gradient(90deg, ${c1} 0 20%, ${c2} 20% 40%)`;
@@ -405,6 +409,8 @@ const ICONS = {
   close: "M6 6l12 12M18 6 6 18",
   check: "M5 12.5l4.5 4.5L19 7",
   lock: "M7 11V8a5 5 0 0 1 10 0v3M5 11h14v9H5z",
+  unlock: "M7 11V8a5 5 0 0 1 9.6-2M5 11h14v9H5z",
+  edit: "M4 20h4L19 9l-4-4L4 16zM13 7l4 4",
   star: "M12 3.5l2.6 5.3 5.8.8-4.2 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.2-4.1 5.8-.8z",
   derby: "M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6z",
   crown: "M4 17h16l-1.4-9-4.1 3.6L12 6l-2.5 5.6L5.4 8zM5 20h14",

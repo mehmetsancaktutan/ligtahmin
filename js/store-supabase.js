@@ -6,13 +6,14 @@
 import { isPlayer, isWeek, isIdx, isScore, CLUBS, SEASON, SEASON_QUESTIONS } from "./data.js";
 import { dict, normalizeIso } from "./util.js";
 import { emptyModel, toLegacy, cleanTeamList } from "./legacy.js";
-import { isLocked, JOKER_DERBY_MESSAGE, isCloseMode, isCloseBefore, stampLocks } from "./lock.js";
+import { isWritable, JOKER_DERBY_MESSAGE, isCloseMode, isCloseBefore, stampLocks } from "./lock.js";
 import {
   StoreError, normalizeChanges, cloneFull, baseFixtures, RESULT_SOURCES,
   normalizeInviteCode, normalizeInviteStatus, passwordProblem, INVITE_ERROR,
   applyJoker, reactionProblem, reactionError, summarizeReactions,
   seasonPickProblem, seasonError, applySeasonPick, applySeasonAnswer, settingProblem, settingFields, CLOSE_SETTING_KEYS,
   normalizeResultLog, normalizeWarnings, cleanHalfFreeze, isoWithZone, goalsFromRows, normalizePushStatus,
+  applyReopen, applyReclose, applyAdminPrediction, applyAdminJoker, applyFixture, applyAutoFixture, normalizeAdminLog, isTeamCode, cleanAutoState,
 } from "./store.js";
 import { RULES_OFF, isDerbyMatch } from "./scoring.js";
 import { PLAYER_LOGIN, ADMIN_LOGIN, loginEmail } from "./config.js";
@@ -126,6 +127,10 @@ export function buildModel({
     f.status = typeof r.status === "string" && r.status.length <= 24 ? r.status : null;
     f.tentative = r.kickoff_tentative === true;
     f.lockedAt = r.locked_at ? normalizeIso(r.locked_at) : null;
+    f.reopenUntil = r.reopen_until ? normalizeIso(r.reopen_until) : null;
+    f.reopenStarted = r.reopen_started === true;
+    f.manual = r.manual === true;
+    f.autoState = f.manual ? cleanAutoState(r.auto_state) : null;
   }
   for (const r of results) {
     const w = num(r?.week), i = num(r?.idx);
@@ -140,6 +145,7 @@ export function buildModel({
     const home = side(r?.home), away = side(r?.away);
     if (!name || !isWeek(w) || !isIdx(i) || home === undefined || away === undefined || (home === null && away === null)) { bad++; continue; }
     ((model.predictions[name] ??= dict())[w] ??= dict())[i] = { home, away };
+    if (r.by_admin === true) (((model.byAdmin ??= dict())[name] ??= dict())[w] ??= dict())[i] = true;
   }
   model.settings = settingsFrom(settings, idToName);
   for (const r of jokers) {
@@ -252,13 +258,13 @@ export function createSupabaseStore({ client, now = () => Date.now(), userAgent 
     }
   }
 
-  /** weeks + 7. tur program_at (sütun henüz yoksa onsuz). */
-  async function selectWeeks() {
+  /** Sonradan eklenen sütunlarla okur; SQL güncellemesi henüz uygulanmadıysa (42703) onlarsız. */
+  async function selectWith(table, cols, extra, order) {
     try {
-      return await selectAll("weeks", "week, deadline, program_at", ["week"]);
+      return await selectAll(table, `${cols}, ${extra}`, order);
     } catch (err) {
-      if (/program_at/i.test(String(err?.message ?? "")) || errCodes(err).includes("42703")) {
-        return selectAll("weeks", "week, deadline", ["week"]);
+      if (errCodes(err).includes("42703") || extra.split(", ").some((c) => String(err?.message ?? "").includes(c))) {
+        return selectAll(table, cols, order);
       }
       throw err;
     }
@@ -298,6 +304,32 @@ export function createSupabaseStore({ client, now = () => Date.now(), userAgent 
     return s;
   }
 
+  /**
+   * 14. iş admin çağrısı: önce yerel kopyada aynı kural (erken ve anlaşılır hata), sonra RPC. apply: (kopya model) → dönüş;
+   * false dönerse değişiklik yok, istek gitmez.
+   */
+  async function adminCall(apply, fn, args, fallback) {
+    await requireAdmin();
+    const next = cloneFull(await currentModel());
+    const local = apply(next);
+    if (local === false) return false;
+    const out = await adminRpc(fn, args, fallback);
+    model = next;
+    return out ?? local ?? true;
+  }
+  async function requireAdmin() {
+    const s = await requireSession();
+    if (!s.isAdmin) throw new StoreError("FORBIDDEN", "Yalnız admin yapabilir.");
+  }
+  async function adminRpc(fn, args, fallback) {
+    try {
+      return await run(client.rpc(fn, args), fallback);
+    } catch (err) {
+      if (missingFn(err)) throw new StoreError("SERVER", "Sunucu güncellenmemiş (update-14.sql).");
+      throw err;
+    }
+  }
+
   async function currentModel() {
     if (!model) await api.load();
     return model;
@@ -312,10 +344,11 @@ export function createSupabaseStore({ client, now = () => Date.now(), userAgent 
       const clockSync = syncClock();   // fırlatmaz
       const [list, weeks, fixtures, results, predictions, jokers, settings, seasonPicks, seasonAnswers, goals] = await Promise.all([
         loadPlayers(),
-        selectWeeks(),
-        selectAll("fixtures", "week, idx, home, away, kickoff, status, kickoff_tentative, locked_at", ["week", "idx"]),
+        selectWith("weeks", "week, deadline", "program_at", ["week"]),
+        selectWith("fixtures", "week, idx, home, away, kickoff, status, kickoff_tentative, locked_at", "reopen_until, reopen_started, manual, auto_state",
+          ["week", "idx"]),
         selectAll("results", "week, idx, home, away, source", ["week", "idx"]),
-        selectAll("predictions", "player_id, week, idx, home, away", ["player_id", "week", "idx"]),
+        selectWith("predictions", "player_id, week, idx, home, away", "by_admin", ["player_id", "week", "idx"]),
         selectOptional("jokers", "player_id, week, idx", ["player_id", "week"]),
         selectOptional("app_settings", "key, value", ["key"]),
         selectOptional("season_picks", "season, player_id, question, teams", ["season", "player_id", "question"]),
@@ -335,7 +368,7 @@ export function createSupabaseStore({ client, now = () => Date.now(), userAgent 
       const list = normalizeChanges(changes);
       if (!list.length) return 0;
       const m = await currentModel();
-      const locked = list.filter(([idx]) => isLocked(m, week, idx, clockNow())).map(([idx]) => idx);
+      const locked = list.filter(([idx]) => !isWritable(m, week, idx, clockNow())).map(([idx]) => idx);
       if (locked.length) throw new StoreError("LOCKED", "Kilitli maçın tahmini değiştirilemez.", { week, idx: locked });
       const rows = list.filter(([, e]) => e).map(([idx, e]) => ({ player_id: s.playerId, week, idx, home: e.home, away: e.away }));
       const dels = list.filter(([, e]) => !e).map(([idx]) => idx);
@@ -490,6 +523,57 @@ export function createSupabaseStore({ client, now = () => Date.now(), userAgent 
         if (missingFn(err)) return [];
         throw err;
       }
+    },
+
+    // ---------- 14. iş: admin yetkileri (90_admin.sql) ----------
+    async reopen(week, idx, untilIso, started = false) {
+      const until = normalizeIso(untilIso);
+      const r = await adminCall((m) => applyReopen(m, week, idx, until, started, clockNow()), "admin_reopen",
+        { p_week: week, p_idx: idx, p_until: until, p_started: !!started }, "Kilit açılamadı.");
+      return { opened: Number(r?.opened) || 0, skippedStarted: Number(r?.skipped_started ?? r?.skippedStarted) || 0 };
+    },
+    async reclose(week, idx = null) {
+      const r = await adminCall((m) => applyReclose(m, week, idx, clockNow()), "admin_reclose", { p_week: week, p_idx: idx }, "Kapatılamadı.");
+      return { closed: Number(r?.closed) || 0 };
+    },
+    async setPredictionFor(player, week, idx, entry) {
+      const r = await adminCall((m) => applyAdminPrediction(m, player, week, idx, entry), "admin_set_prediction", {
+        p_player: await idOf(player), p_week: week, p_idx: idx, p_home: entry?.home ?? null, p_away: entry?.away ?? null,
+      }, "Tahmin kaydedilemedi.");
+      return r !== false;
+    },
+    async setJokerFor(player, week, idx) {
+      const r = await adminCall((m) => applyAdminJoker(m, player, week, idx), "admin_set_joker",
+        { p_player: await idOf(player), p_week: week, p_idx: idx }, "Joker kaydedilemedi.");
+      return r !== false;
+    },
+    async setFixture(week, idx, { kickoff = null, status = null } = {}) {
+      const iso = kickoff === null ? null : normalizeIso(kickoff);
+      await adminCall((m) => { applyFixture(m, week, idx, { kickoff, status }, clockNow()); }, "admin_set_fixture",
+        { p_week: week, p_idx: idx, p_kickoff: iso, p_status: status }, "Maç kaydedilemedi.");
+    },
+    async autoFixture(week, idx) {
+      await adminCall((m) => applyAutoFixture(m, week, idx, clockNow()), "admin_auto_fixture", { p_week: week, p_idx: idx }, "Maç kaydedilemedi.");
+    },
+    async setTeam(player, team) {
+      await requireAdmin();
+      const pid = await idOf(player);
+      if (pid === null || !isTeamCode(team)) throw new StoreError("INVALID", "Oyuncu ya da takım geçersiz.");
+      await adminRpc("admin_set_team", { p_player: pid, p_team: team }, "Takım kaydedilemedi.");
+      players = null;   // sonraki okumada yeni takım
+    },
+    /** Hesap bağlantısını koparır; yeni davet kodunu döner (yalnız bir kez görünür). */
+    async unlink(player) {
+      await requireAdmin();
+      const pid = await idOf(player);
+      if (pid === null) throw new StoreError("INVALID", "Oyuncu bilinmiyor.");
+      const c = normalizeInviteCode(await adminRpc("admin_unlink", { p_player: pid }, "Bağlantı koparılamadı."));
+      if (!c) throw new StoreError("SERVER", "Davet kodu üretilemedi.");
+      return c;
+    },
+    async adminLog(limit = 20) {
+      await requireAdmin();
+      return normalizeAdminLog(await adminRpc("admin_recent_log", { p_limit: limit }, "İşlem kaydı okunamadı."));
     },
 
     // ---------- tepkiler ----------

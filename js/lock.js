@@ -3,8 +3,10 @@
 // 6. tur — HAFTALIK KİLİT (tek tanım; SQL, bildirim logic.ts ve arayüz metinleri aynı):
 //   Haftanın kapanış anı weekCloseAt(w) = haftanın ertelenmemiş/iptal olmamış maçlarının en erken (kesin) kickoff'u − 1 saat.
 //   Saati kesin olmayan (tentatif) maç varsa: (en erken kesin kickoff − 1 saat) ile (en erken tentatif kickoff'un İstanbul
-//   günü − 2 gün, 19:00) değerlerinin ERKEN olanı. Admin haftaya son saat (deadlines[w]) koyduysa: son saat ile kesin
-//   kickoff − 1 saatin erken olanı (tentatif tahmin yerine adminin saati geçer). Kickoff hiç yoksa yalnız son saat.
+//   günü − 2 gün, 19:00) değerlerinin ERKEN olanı. Kickoff hiç yoksa yalnız admin son saati.
+//   14. iş — admin haftaya son saat (deadlines[w]) koyduysa kapanış ODUR (kuraldan erken ya da geç; iki kipte de). Tek istisna:
+//   kesin saatli maç en geç kendi başlama saatinde kilitlenir (başlamış maç geç son saatle açık kalmaz). Kapanıp damgalanmış
+//   haftaya konan son saat kilidi açmaz.
 //   Ertelenen/iptal maç (PST/CANC/"Match Postponed"/"Match Cancelled") hesaba GİRMEZ ama haftayla birlikte kilitlenir.
 //   Maç kilitli ⇔ hafta kapandı VEYA o maçın sonuç satırı var VEYA daha önce kilitlenmişti (fixtures.lockedAt; kapanışta
 //   haftanın bütün maçlarına basılır, sonradan saat değişse de hafta yeniden açılmaz).
@@ -14,15 +16,21 @@
 // 13. iş — KAPANIŞ AYARI (admin; app_settings, model.settings; SQL public.close_mode / close_before, bildirim logic.ts aynı):
 //   closeMode  "hafta" (varsayılan; yukarıdaki kural) | "mac" (her maç kendi saatine göre ayrı kapanır).
 //   closeBeforeMin  0 | 15 | 30 | 60 (varsayılan) | 120 | 180: yukarıdaki "kesin kickoff − 1 saat" adayının süresi. Tentatif
-//     kural (ilk tentatif günden 2 gün önce 19:00) ve admin son saati iki kipte de aynen geçerli.
+//     kural (ilk tentatif günden 2 gün önce 19:00) iki kipte de aynen geçerli.
 //   "mac" kipinde maçın kapanışı matchCloseAt(w, i) = en erkeni: (kesin kickoff − N dk) · (tentatifse ve son saat yoksa o
-//     maçın İstanbul günü − 2 gün, 19:00) · son saat · o maçın kilit damgası. Kendi saati olmayan maç (ertelenen/iptal ya da
+//     maçın İstanbul günü − 2 gün, 19:00) · o maçın kilit damgası; son saat varsa ilk ikisinin yerine son saat ile kesin
+//     kickoff'un erkeni. Kendi saati olmayan maç (ertelenen/iptal ya da
 //     saatsiz) haftanın saatli maçlarının EN GEÇ kapanışında kilitlenir ("haftayla birlikte"; sonradan oynansa da açılmaz).
 //     Haftanın kapanışı weekCloseAt = maçların en erken kapanışı (ilk kilit; program bildirimi ve devre dondurma buna bakar);
 //     hafta kapandı (isWeekClosed) ⇔ bütün maçlar kilitli. Görünürlük maç bazında: maç kilitlenince o maçın tahminleri,
 //     tepkileri ve (joker o maçtaysa) jokeri açılır. Joker: konduğu maç kilitlenince değişmez; kilitli maça joker konmaz.
 //   Ayar değişikliği geriye dönük kilit açmaz: değişiklikten ÖNCE o an kilitli bütün maçlar damgalanır (stampLocks; SQL
 //   admin_set_setting → private.stamp_locks). Eski haftaların puanı etkilenmez.
+//
+// 14. iş — KİLİDİ AÇ (admin; fixtures.reopenUntil, SQL public.match_writable): yalnız YAZMA açılır. isWritable = kilitli değil VEYA
+//   reopenUntil gelmedi. Başlamış/sonuçlanmış maç yalnız admin bilerek açtıysa (reopenStarted) açık sayılır; yoksa açıkken başlayan
+//   ya da sonucu gelen maç o anda kapanır (saat sonradan değişse de). Tahmin/joker yazma yolları isWritable'a, görünürlük (canSee*, tepkiler, istatistik) isLocked'a bakar:
+//   herkes birbirinin tahminini zaten gördü, yeniden açılınca gizlenmez.
 
 import { ADMIN, WEEKS, MATCHES_PER_WEEK, isIdx, DEFAULT_SEASON_LOCK_AT } from "./data.js";
 import { jokerOf, rulesActive, isDerbyMatch } from "./scoring.js";
@@ -128,7 +136,7 @@ export function tentativeCloseMs(kickoffMs) {
   return (day - TENTATIVE_DAYS_BEFORE) * DAY + TENTATIVE_CLOSE_HOUR * HOUR - IST;
 }
 
-/** "hafta" kipinin kapanışı (saf): 6. tur kuralı, kesin kickoff adayı ayardaki dakikayla. */
+/** "hafta" kipinin kapanışı (saf): 6. tur kuralı, kesin kickoff adayı ayardaki dakikayla; son saat varsa kuralın yerine o. */
 function weekCloseHafta(model, week, beforeMs) {
   let firm = null, tent = null, stampMin = null, stamps = 0;
   for (let i = 0; i < MATCHES_PER_WEEK; i++) {
@@ -143,9 +151,11 @@ function weekCloseHafta(model, week, beforeMs) {
   }
   const deadline = ts(model.deadlines?.[week]);
   const cands = [];
-  if (firm !== null) cands.push([firm - beforeMs, "kickoff"]);
-  if (tent !== null && deadline === null) cands.push([tentativeCloseMs(tent), "tentative"]);
   if (deadline !== null) cands.push([deadline, "deadline"]);
+  else {
+    if (firm !== null) cands.push([firm - beforeMs, "kickoff"]);
+    if (tent !== null) cands.push([tentativeCloseMs(tent), "tentative"]);
+  }
   const stamped = stamps === MATCHES_PER_WEEK;
   if (stamped) cands.push([stampMin, "stamp"]);
   let at = null, source = null;
@@ -153,10 +163,17 @@ function weekCloseHafta(model, week, beforeMs) {
   return { at, source, tentative: tent !== null, firstKickoff: firm, firstTentative: tent, stamped };
 }
 
+/** Kesin (tentatif olmayan, ertelenmemiş) başlama saati (ms) ya da null: son saatli haftada maçın en geç kapanışı. */
+function firmKickoffMs(model, week, idx) {
+  const f = model.fixtures?.[week]?.[idx];
+  return !f || f.tentative || POSTPONED.has(f.status) ? null : ts(f.kickoff);
+}
+
 /**
  * "mac" kipinde haftanın bütün maçlarının kapanışı (saf): [{at, source}] × 9.
- * Kendi adayı: kesin kickoff − N · tentatifse (son saat yoksa) tentativeCloseMs. Kendi saati olmayan (ertelenen/iptal ya da
- * saatsiz) maçın adayı haftanın saatli maçlarının EN GEÇ adayı. Sonra son saat ve maçın kendi damgasıyla en erkeni.
+ * Kendi adayı: kesin kickoff − N · tentatifse tentativeCloseMs. Kendi saati olmayan (ertelenen/iptal ya da saatsiz) maçın
+ * adayı haftanın saatli maçlarının EN GEÇ adayı. Son saat varsa: son saat, kesin saatli maçta en geç kickoff. Sonra maçın kendi
+ * damgasıyla en erkeni.
  */
 function matchClosesMac(model, week, beforeMs) {
   const deadline = ts(model.deadlines?.[week]);
@@ -167,8 +184,8 @@ function matchClosesMac(model, week, beforeMs) {
     const t = f ? ts(f.kickoff) : null;
     let c = null;
     if (f && !POSTPONED.has(f.status) && t !== null) {
-      if (!f.tentative) c = [t - beforeMs, "kickoff"];
-      else if (deadline === null) c = [tentativeCloseMs(t), "tentative"];
+      if (deadline !== null) c = f.tentative ? null : [t, "kickoff"];
+      else c = f.tentative ? [tentativeCloseMs(t), "tentative"] : [t - beforeMs, "kickoff"];
       if (c && (latest === null || c[0] > latest[0])) latest = c;
       own.push({ c, timed: true });
     } else own.push({ c: null, timed: false });
@@ -176,7 +193,7 @@ function matchClosesMac(model, week, beforeMs) {
   const out = [];
   for (let i = 0; i < MATCHES_PER_WEEK; i++) {
     const cands = [];
-    const o = own[i].timed ? own[i].c : latest;
+    const o = own[i].timed ? own[i].c : deadline === null ? latest : null;
     if (o) cands.push(o);
     if (deadline !== null) cands.push([deadline, "deadline"]);
     const s = ts(model.fixtures?.[week]?.[i]?.lockedAt);
@@ -205,10 +222,14 @@ export function weekClose(model, week) {
   return { ...base, at, source, mode: "mac" };
 }
 
-/** Maçın kapanış ayrıntısı (saf): {at: ms|null, source}. "hafta" kipinde haftanın kapanışı. */
+/** Maçın kapanış ayrıntısı (saf): {at: ms|null, source}. "hafta" kipinde haftanın kapanışı (son saatliyse en geç kickoff). */
 export function matchClose(model, week, idx) {
   const rule = closeRule(model);
-  if (rule.mode !== "mac") { const c = weekCloseHafta(model, week, rule.beforeMs); return { at: c.at, source: c.source }; }
+  if (rule.mode !== "mac") {
+    const c = weekCloseHafta(model, week, rule.beforeMs);
+    const ko = ts(model.deadlines?.[week]) === null ? null : firmKickoffMs(model, week, idx);
+    return ko !== null && ko < c.at ? { at: ko, source: "kickoff" } : { at: c.at, source: c.source };
+  }
   const c = matchClosesMac(model, week, rule.beforeMs)[idx];
   return c ? { at: c.at, source: c.source } : { at: null, source: null };
 }
@@ -224,29 +245,39 @@ export function weekCloseAt(model, week, now = Date.now()) {
   return weekClose(model, week).at;
 }
 
-/** Hafta kapandı mı (tahmin ve joker yazma kapalı, herkesin tahmini görünür)? "mac" kipinde: bütün maçlar kilitli. */
+const allMatches = (fn) => { for (let i = 0; i < MATCHES_PER_WEEK; i++) if (!fn(i)) return false; return true; };
+
+/**
+ * Hafta kapandı mı (herkesin tahmini görünür)? "mac" kipinde ve son saatli haftada (maçlar kendi saatinde ayrı kilitlenebilir):
+ * bütün maçlar kilitliyse de kapanmıştır.
+ */
 export function isWeekClosed(model, week, now = Date.now()) {
-  if (closeRule(model).mode === "mac") {
-    for (let i = 0; i < MATCHES_PER_WEEK; i++) if (!isLocked(model, week, i, now)) return false;
-    return true;
+  const mac = closeRule(model).mode === "mac";
+  if (!mac) {
+    const at = weekCloseAt(model, week, now);
+    if (at !== null && now >= at) return true;
+    if (ts(model.deadlines?.[week]) === null) return false;
   }
-  const at = weekCloseAt(model, week, now);
-  return at !== null && now >= at;
+  return allMatches((i) => isLocked(model, week, i, now));
 }
 
 /**
  * Arayüz için kapanış durumu: {at: ISO|null, closed, left: ms|null (kapanmadıysa kalan), source, tentative,
  * firstKickoff: ISO|null}. Durum satırı: "Tahminler 1 sa 20 dk sonra kapanıyor" / "Tahminler kapandı · 19:00".
- * "mac" kipinde ayrıca {mode: "mac", next: idx|null, lockedCount}: at = sıradaki (açık maçların en erken) kapanış, next o maç;
- * hepsi kilitliyse closed ve at = en geç kapanış (son kilit). ("hafta" kipinde biçim 6. turdaki gibi; kip için closeRule.)
+ * "mac" kipinde ve son saatin bir maçtan sonraya kaldığı haftada (maçlar ayrı kapanır) ayrıca {mode: "mac", next: idx|null,
+ * lockedCount}: at = sıradaki (açık maçların en erken) kapanış, next o maç; hepsi kilitliyse closed ve at = en geç kapanış
+ * (son kilit). (Diğer "hafta" kipi haftalarında biçim 6. turdaki gibi; kip için closeRule.)
  */
 export function weekCloseInfo(model, week, now = Date.now()) {
   const rule = closeRule(model);
   const c = weekClose(model, week);
   const iso = (ms) => (ms === null ? null : new Date(ms).toISOString());
-  if (rule.mode === "mac") {
+  const closed = isWeekClosed(model, week, now);
+  const closes = Array.from({ length: MATCHES_PER_WEEK }, (_, i) => matchClose(model, week, i));
+  // geç son saat: açık maçlardan biri son saatten önce başlıyor ve kendi saatinde kapanacak
+  const late = !closed && c.at !== null && closes.some((m, i) => m.at < c.at && !isLocked(model, week, i, now));
+  if (rule.mode === "mac" || late) {
     const base = { tentative: c.tentative, firstKickoff: iso(c.firstKickoff), mode: "mac" };
-    const closes = matchClosesMac(model, week, rule.beforeMs);
     let next = null, nextAt = null, last = null, lastSrc = null, locked = 0, open = 0;
     for (let i = 0; i < MATCHES_PER_WEEK; i++) {
       const m = closes[i];
@@ -266,9 +297,11 @@ export function weekCloseInfo(model, week, now = Date.now()) {
       tentative: next !== null && src === "tentative" ? true : c.tentative, next, lockedCount: locked,
     };
   }
-  const closed = c.at !== null && now >= c.at;
+  let at = c.at;
+  // geç son saatli haftada bütün maçlar kendi saatinde kilitlendiyse kapanış = en geç kilit (son saat henüz gelmedi)
+  if (closed && now < at) at = Math.max(...Array.from({ length: MATCHES_PER_WEEK }, (_, i) => matchCloseAt(model, week, i)).filter((t) => t <= now));
   return {
-    at: iso(c.at),
+    at: Number.isFinite(at) ? iso(at) : null,
     closed,
     left: c.at === null || closed ? null : c.at - now,
     source: c.source,
@@ -286,13 +319,54 @@ export function isLocked(model, week, idx, now = Date.now()) {
   return at !== null && now >= at;
 }
 
+// ---------- 14. iş: admin'in yeniden açtığı maç (SQL public.match_writable) ----------
+
+/** Admin'in açtığı süre (ms) ya da null (açılmadı / süresi doldu / başlamışlar dahil değilken maç başladı ya da sonucu geldi). */
+export function reopenUntil(model, week, idx, now = Date.now()) {
+  const f = model.fixtures?.[week]?.[idx];
+  const t = ts(f?.reopenUntil);
+  if (t === null || t <= now) return null;
+  if (f.reopenStarted) return t;
+  if (matchStarted(model, week, idx, now)) return null;
+  const ko = isPostponed(model, week, idx) ? null : ts(f.kickoff);   // saat sonradan öne alındıysa o saatte kapanır
+  return ko !== null && ko < t ? ko : t;
+}
+
+/** YAZMA açık mı (tahmin, joker): kilitli değil ya da admin yeniden açtı. */
+export function isWritable(model, week, idx, now = Date.now()) {
+  return !isLocked(model, week, idx, now) || reopenUntil(model, week, idx, now) !== null;
+}
+
+/**
+ * Haftanın yeniden açılmış (kilitli ama yazılabilir) maçları: {idxs, next: ms (sıradaki bitiş), until: ms (en geç bitiş)} ya da
+ * null. next < until ise maçlar ayrı ayrı kapanır (maç saati gelen kapanır); durum satırları o zaman sıradakini yazar.
+ */
+export function reopenInfo(model, week, now = Date.now()) {
+  const idxs = [];
+  let until = null, next = null;
+  for (let i = 0; i < MATCHES_PER_WEEK; i++) {
+    const t = reopenUntil(model, week, i, now);
+    if (t === null || !isLocked(model, week, i, now)) continue;
+    idxs.push(i);
+    if (until === null || t > until) until = t;
+    if (next === null || t < next) next = t;
+  }
+  return idxs.length ? { idxs, next, until } : null;
+}
+
+/** Maç başladı mı (SQL private.match_started): sonucu var ya da başlama saati geldi (ertelenen/iptal maçın saati sayılmaz). */
+export function matchStarted(model, week, idx, now = Date.now()) {
+  return hasResult(model, week, idx) || (!isPostponed(model, week, idx) && kickoffPassed(model, week, idx, now));
+}
+
 /**
  * Yapışkan kilit (SQL private.stamp_locks): şu an kilitli olup damgası olmayan maçlara lockedAt = şimdi basar (yerinde).
- * Kapanış ayarı değişmeden ÖNCE çağrılır: ayar değişikliği geriye dönük kilit açmaz. Dönüş: damgalanan maç sayısı.
+ * Kapanışı değiştirebilecek her işlemden (ayar, son saat, elle maç saati) ÖNCE çağrılır: geriye dönük kilit açılmaz.
+ * week verilirse yalnız o hafta. Dönüş: damgalanan maç sayısı.
  */
-export function stampLocks(model, now = Date.now()) {
+export function stampLocks(model, now = Date.now(), week = null) {
   const stamps = [];
-  for (let w = 1; w <= WEEKS; w++) {
+  for (let w = week ?? 1; w <= (week ?? WEEKS); w++) {
     for (let i = 0; i < MATCHES_PER_WEEK; i++) {
       const f = model.fixtures?.[w]?.[i];
       if (f && !f.lockedAt && isLocked(model, w, i, now)) stamps.push(f);
@@ -313,7 +387,7 @@ export function canSeePrediction(model, viewer, owner, week, idx, now = Date.now
 /**
  * Jokerin değiştirilip değiştirilemeyeceği. null: değiştirilebilir; yoksa neden kodu:
  *   "RULES"  — bu hafta çarpanlar geçerli değil (week < rulesFromWeek)
- *   "LOCKED" — mevcut joker maçı kilitli (o haftanın jokeri artık değişmez) ya da yeni maç kilitli
+ *   "LOCKED" — mevcut joker maçı kilitli (o haftanın jokeri artık değişmez) ya da yeni maç kilitli (admin açtıysa değil)
  *   "DERBY"  — derbi maçı (10. tur): derbi zaten ×2, joker konmaz (SQL jokers politikası da reddeder)
  * idx null = jokeri kaldır. Aynı maça yeniden dokunmak (değişiklik yok) her zaman serbest.
  */
@@ -321,8 +395,8 @@ export function jokerProblem(model, player, week, idx, now = Date.now()) {
   if (!rulesActive(model, week)) return "RULES";
   const current = jokerOf(model, player, week);
   if (current === idx) return null;
-  if (current !== null && isLocked(model, week, current, now)) return "LOCKED";
-  if (idx !== null && (!isIdx(idx) || isLocked(model, week, idx, now))) return "LOCKED";
+  if (current !== null && !isWritable(model, week, current, now)) return "LOCKED";
+  if (idx !== null && (!isIdx(idx) || !isWritable(model, week, idx, now))) return "LOCKED";
   if (idx !== null && isDerbyMatch(model, week, idx)) return "DERBY";
   return null;
 }
@@ -330,10 +404,10 @@ export function jokerProblem(model, player, week, idx, now = Date.now()) {
 /** Derbiye joker hatasının metni (depo, Supabase deposu ve arayüz aynı metni kullanır). */
 export const JOKER_DERBY_MESSAGE = "Derbi zaten ×2, joker konmaz.";
 
-/** Haftanın jokeri artık değişmez mi (joker maçı kilitlendi)? */
+/** Haftanın jokeri artık değişmez mi (joker maçı kilitlendi ve admin açmadı)? */
 export function jokerFrozen(model, player, week, now = Date.now()) {
   const current = jokerOf(model, player, week);
-  return current !== null && isLocked(model, week, current, now);
+  return current !== null && !isWritable(model, week, current, now);
 }
 
 /** Başkasının jokeri hafta kapanınca (ya da joker maçı kilitlenince) görünür; kendi ve admin her zaman. */

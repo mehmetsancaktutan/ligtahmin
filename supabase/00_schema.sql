@@ -1,6 +1,6 @@
 -- 00_schema.sql — Süper Lig Tahmin, Supabase şeması (tablolar, kilit, erişim kuralları, puan görünümleri).
 -- Sıra: 00_schema → 10_seed → 20_sync → 30_push → 40_cron → 50_admin → 60_invite → 70_game → 70_reactions → 80_season
---       → 85_goals → 85_goals_seed
+--       → 85_goals → 85_goals_seed → 90_admin
 -- (tools/build-setup.mjs hepsini KURULUM.sql'de birleştirir).
 --
 -- Kurallar:
@@ -8,11 +8,13 @@
 --   * 6. tur — haftalık kilit (tek tanım: public.week_close_at + public.match_close_at + public.match_locked; ön yüzde js/lock.js, bildirimde
 --     functions/bildirim/logic.ts aynı kuralı uygular): haftanın kapanış anı = ertelenmemiş/iptal olmamış maçlarının en erken
 --     kesin kickoff'u − 1 saat; saati kesin olmayan maç varsa bununla (ilk tentatif maçın İstanbul günü − 2 gün, 19:00)
---     değerinin erkeni; admin son saat (weeks.deadline) koyduysa tentatif tahmin yerine o (kesin kickoff − 1 saatten geç
---     olamaz). Maç kilitli ⇔ hafta kapandı VEYA o maçın sonucu girildi VEYA daha önce kilitlenmişti (fixtures.locked_at:
+--     değerinin erkeni. Maç kilitli ⇔ hafta kapandı VEYA o maçın sonucu girildi VEYA daha önce kilitlenmişti (fixtures.locked_at:
 --     kapanışta haftanın bütün maçlarına basılır; erteleme, son saatin uzatılması ya da sonucun silinmesi kilidi açmaz).
 --   * 13. iş: admin kapanışı ayarlar (app_settings close_mode 'hafta'|'mac', close_before_min 0/15/30/60/120/180; KİLİT bölümü).
 --     Varsayılan ('hafta', 60) yukarıdaki kuraldır; 'mac' kipinde her maç kendi saatine göre ayrı kapanır.
+--   * 14. iş: admin'in koyduğu son saat (weeks.deadline) kapanışın KENDİSİDİR (kuraldan erken ya da geç; başlamış maç yine maç
+--     saatinde kilitlenir). Admin kapanmış maçı yazmaya yeniden açabilir (fixtures.reopen_until, public.match_writable; RPC'ler
+--     90_admin.sql): yalnız YAZMA açılır; match_locked, damga ve okuma kuralları değişmez.
 --   * Başkalarının tahmini hafta kapanana kadar görünmez ('mac' kipinde o maç kilitlenene kadar; admin hepsini görür).
 --   * Sonucu ve haftanın son saatini yalnız admin girer; otomatik sonuçlar (source='api') sunucuda yazılır.
 --     Elle girilen sonuç (source='admin') otomatik sonuçla asla ezilmez.
@@ -47,7 +49,7 @@ create table public.admins (
 
 create table public.weeks (
   week     smallint primary key check (week between 1 and 34),
-  deadline timestamptz                           -- boşsa maçlar başlama saatinde / sonuç girilince kilitlenir
+  deadline timestamptz                           -- admin'in koyduğu kapanış; boşsa kapanış kuraldan (KİLİT bölümü)
 );
 
 create table public.fixtures (
@@ -123,7 +125,7 @@ create table public.app_secrets (
   value text not null
 );
 
--- Gönderilmiş bildirimlerin tekrar anahtarı (hatirlat:<user>:<hafta>:<24|2|son>, sonuc:<hafta>, program:<hafta>). Politika yok.
+-- Gönderilmiş bildirimlerin tekrar anahtarı (hatirlat:<user>:<hafta>:<24|2|son|acik:gün>, sonuc:<hafta>, program:<hafta>). Politika yok.
 create table public.notifications_sent (
   key     text primary key,
   sent_at timestamptz not null default now()
@@ -187,12 +189,23 @@ language sql stable security definer set search_path = '' as $$
   select p.id from public.players p where p.user_id = auth.uid();
 $$;
 
--- ======== KİLİT (6. tur; yeniden çalıştırılabilir — tools/build-setup.mjs "tur7" ve "tur13" güncellemeleri bu bölümü alır) ========
+-- ======== KİLİT (6. tur; yeniden çalıştırılabilir — tools/build-setup.mjs "tur7" ve "tur14" güncellemeleri bu bölümü alır) ========
+-- 14. iş sütunları (var olan kurulumda da eklenir; yazma yalnız admin RPC'leri, 90_admin.sql):
+--   reopen_until  admin'in yeniden açtığı maç bu ana kadar yazılabilir (null = açılmadı); kilit ve görünürlük değişmez
+--   reopen_started  açılış başlamış maçları da kapsıyor ("Başlamış maçları da aç"); false iken maç başlayınca ya da sonucu
+--                   gelince açılış kendiliğinden biter (saat sonradan değişse de: private.match_started o anki değere bakar)
+--   manual        saat/durum elle girildi: otomatik senkron (20_sync.sql) ezmez, skoru almaya devam eder
+--   auto_state    manual iken otomatiğin son saat/durumu {kickoff, tentative, status}; "otomatiğe dön" bunu geri yazar
+alter table public.fixtures add column if not exists reopen_until timestamptz;
+alter table public.fixtures add column if not exists reopen_started boolean not null default false;
+alter table public.fixtures add column if not exists manual boolean not null default false;
+alter table public.fixtures add column if not exists auto_state jsonb;
+
 -- 13. iş — kapanış ayarı (app_settings; yazma yalnız admin_set_setting, 80_season.sql):
 --   close_mode        'hafta' (varsayılan): haftanın bütün maçları birlikte kapanır (aşağıdaki 6. tur kuralı)
 --                     'mac': her maç kendi saatine göre ayrı kapanır (private.match_close_mac)
 --   close_before_min  0 | 15 | 30 | 60 (varsayılan) | 120 | 180: "kesin kickoff − 1 saat" adayının süresi. Tentatif kural ve
---                     admin son saati iki kipte de aynı. js/lock.js closeRule ve bildirim logic.ts closeRule ile aynı.
+--                     admin son saati iki kipte de aynı (14. iş: son saat varsa bu iki ayarın yerine geçer). js/lock.js closeRule ve bildirim logic.ts closeRule ile aynı.
 --   Ayar okuyucular plpgsql: app_settings 70_game.sql'de kurulur (gövde kurulumda değil çağrıda çözülür); ayar yoksa ya da
 --   bozuksa varsayılan. Ayar değişikliği geriye dönük kilit açmaz (admin_set_setting önce private.stamp_locks çağırır).
 create or replace function public.close_mode() returns text
@@ -221,10 +234,10 @@ end $$;
 --   kesin: ertelenmemiş (PST/CANC/Match Postponed/Match Cancelled değil) ve kesin saatli maçların en erken kickoff'u
 --          − close_before (varsayılan 1 saat)
 --   tentatif: kesin olmayan saatli maçların en erken kickoff'unun İstanbul günü − 2 gün, 19:00 İstanbul (yalnız son saat yoksa)
---   son saat: weeks.deadline
+--   son saat: weeks.deadline — varsa kesin/tentatif adayın YERİNE geçer (14. iş; erken ya da geç)
 --   damga: haftanın 9 maçının hepsi locked_at'liyse en erken damga (kapanmış hafta, ilk maç sonradan ertelense de kapalı kalır;
 --          js/lock.js "stamp" adayı, bildirim logic.ts weekCloseMs ile aynı)
---   kapanış = least(kesin, tentatif, son saat, damga). İstanbul sabit UTC+3 (2016'dan beri).
+--   kapanış = least(son saat ya da least(kesin, tentatif), damga). İstanbul sabit UTC+3 (2016'dan beri).
 create or replace function private.week_close_hafta(w smallint) returns timestamptz
 language sql stable security definer set search_path = '' as $$
   with f as (
@@ -236,20 +249,21 @@ language sql stable security definer set search_path = '' as $$
     select wk.deadline from public.weeks wk where wk.week = w
   )
   select least(
-    (select min(f.kickoff) from f where not f.t) - public.close_before(),
-    (select d.deadline from d),
-    case when (select d.deadline from d) is null then
-      (select (((min(f.kickoff) at time zone 'UTC') + interval '3 hours')::date - 2)::timestamp
-              + interval '16 hours'   -- 19:00 İstanbul = 16:00 UTC
-         from f where f.t) at time zone 'UTC'
-    end,
+    coalesce(
+      (select d.deadline from d),
+      least(
+        (select min(f.kickoff) from f where not f.t) - public.close_before(),
+        (select (((min(f.kickoff) at time zone 'UTC') + interval '3 hours')::date - 2)::timestamp
+                + interval '16 hours'   -- 19:00 İstanbul = 16:00 UTC
+           from f where f.t) at time zone 'UTC')),
     (select min(g.locked_at) from public.fixtures g where g.week = w having count(g.locked_at) >= 9));
 $$;
 
 -- "mac" kipinde maçın kapanış anı (js/lock.js matchClosesMac ile aynı):
---   kendi adayı: kesin kickoff − close_before · tentatifse (son saat yoksa) o maçın İstanbul günü − 2 gün, 19:00
+--   kendi adayı: kesin kickoff − close_before · tentatifse o maçın İstanbul günü − 2 gün, 19:00
+--   son saat varsa (14. iş): aday = son saat, ama kesin saatli maç en geç kendi kickoff'unda (başlamış maç açık kalmaz)
 --   kendi saati olmayan maç (ertelenen/iptal ya da saatsiz): haftanın saatli maçlarının EN GEÇ adayı (haftayla birlikte)
---   kapanış = least(aday, son saat, o maçın locked_at'i)
+--   kapanış = least(aday, o maçın locked_at'i)
 create or replace function private.match_close_mac(w smallint, i smallint) returns timestamptz
 language sql stable security definer set search_path = '' as $$
   with d as (
@@ -259,10 +273,10 @@ language sql stable security definer set search_path = '' as $$
            g.kickoff is not null
              and coalesce(g.status, '') not in ('PST', 'CANC', 'Match Postponed', 'Match Cancelled') as timed,
            case when g.kickoff is null then null
+                when (select d.deadline from d) is not null then case when not g.kickoff_tentative then g.kickoff end
                 when not g.kickoff_tentative then g.kickoff - public.close_before()
-                when (select d.deadline from d) is null then
-                  ((((g.kickoff at time zone 'UTC') + interval '3 hours')::date - 2)::timestamp + interval '16 hours')
-                    at time zone 'UTC'
+                else ((((g.kickoff at time zone 'UTC') + interval '3 hours')::date - 2)::timestamp + interval '16 hours')
+                       at time zone 'UTC'
            end as own
       from public.fixtures g
      where g.week = w
@@ -270,16 +284,20 @@ language sql stable security definer set search_path = '' as $$
   select least(
     case when (select o.timed from o where o.idx = i)
          then (select o.own from o where o.idx = i)
-         else (select max(o.own) from o where o.timed) end,
+         when (select d.deadline from d) is null then (select max(o.own) from o where o.timed) end,
     (select d.deadline from d),
     (select o.locked_at from o where o.idx = i));
 $$;
 
 -- Maçın kapanış anı (ayara göre): "hafta" kipinde haftanın kapanışı, "mac" kipinde maçın kendi kapanışı.
+-- 14. iş: son saat ilk maçtan sonraya konabildiği için "hafta" kipinde de kesin saatli maç en geç kendi kickoff'unda kilitlenir.
 create or replace function public.match_close_at(w smallint, i smallint) returns timestamptz
 language sql stable security definer set search_path = '' as $$
   select case when public.close_mode() = 'mac' then private.match_close_mac(w, i)
-              else private.week_close_hafta(w) end;
+              else least(private.week_close_hafta(w),
+                         (select g.kickoff from public.fixtures g join public.weeks wk on wk.week = g.week
+                           where g.week = w and g.idx = i and wk.deadline is not null and not g.kickoff_tentative
+                             and coalesce(g.status, '') not in ('PST', 'CANC', 'Match Postponed', 'Match Cancelled'))) end;
 $$;
 
 -- Haftanın kapanış anı (js/lock.js weekCloseAt ile aynı): "hafta" kipinde yukarıdaki kural; "mac" kipinde maçların en erken
@@ -299,19 +317,40 @@ language sql stable security definer set search_path = '' as $$
       or exists (select 1 from public.results r where r.week = w and r.idx = i);
 $$;
 
--- Hafta kapandı mı (tahmin/joker yazma kapalı, herkesin tahmini görünür)? "mac" kipinde: bütün maçlar kilitli.
+-- Maç başladı mı: sonucu var ya da başlama saati geldi (ertelenen/iptal maçın eski saati sayılmaz). js/lock.js matchStarted.
+create or replace function private.match_started(w smallint, i smallint) returns boolean
+language sql stable security definer set search_path = '' as $$
+  select exists (select 1 from public.results r where r.week = w and r.idx = i)
+      or exists (select 1 from public.fixtures f
+                  where f.week = w and f.idx = i and f.kickoff <= now()
+                    and coalesce(f.status, '') not in ('PST', 'CANC', 'Match Postponed', 'Match Cancelled'));
+$$;
+
+-- 14. iş — YAZMA açık mı: maç kilitli değil YA DA admin yeniden açtı (reopen_until gelmedi). Başlamış/sonuçlanmış maç yalnız
+-- admin bunu bilerek açtıysa (reopen_started); yoksa açıkken başlayan ya da sonucu gelen maç o anda kapanır.
+-- Tahmin ve joker yazma politikaları ile jokers_guard bunu kullanır; OKUMA hep match_locked'a bakar (herkes birbirinin
+-- tahminini zaten gördü, yeniden açılınca gizlenmez). js/lock.js isWritable ile aynı.
+create or replace function public.match_writable(w smallint, i smallint) returns boolean
+language sql stable security definer set search_path = '' as $$
+  select not public.match_locked(w, i)
+      or coalesce((select f.reopen_until > now() and (f.reopen_started or not private.match_started(w, i))
+                     from public.fixtures f where f.week = w and f.idx = i), false);
+$$;
+
+-- Hafta kapandı mı (herkesin tahmini görünür)? "mac" kipinde ve son saatli haftada (14. iş: maçlar ayrı ayrı
+-- kilitlenebilir): bütün maçlar kilitli.
 create or replace function public.week_closed(w smallint) returns boolean
 language sql stable security definer set search_path = '' as $$
-  select case when public.close_mode() = 'mac'
-              then coalesce((select bool_and(public.match_locked(w, g.idx)) from public.fixtures g where g.week = w), false)
-              else coalesce(private.week_close_hafta(w) <= now(), false) end;
+  select (public.close_mode() <> 'mac' and coalesce(private.week_close_hafta(w) <= now(), false))
+      or ((public.close_mode() = 'mac' or exists (select 1 from public.weeks wk where wk.week = w and wk.deadline is not null))
+          and coalesce((select bool_and(public.match_locked(w, g.idx)) from public.fixtures g where g.week = w), false));
 $$;
 
 -- Yapışkan kilit: şu an kilitli olup locked_at'i boş maçları işaretler (w null ise bütün haftalar). Kapanmış haftanın
 -- BÜTÜN maçları işaretlenir ("mac" kipinde kilitlenen her maç ayrı). Kilidi açabilecek her değişiklikten ÖNCE çağrılır:
 -- otomatik saat/sonuç (apply_round_json), son saatin değişmesi, sonucun silinmesi, kapanış ayarının değişmesi
 -- (admin_set_setting); ayrıca her senkron turunda (sync_tick). Böylece başkalarının tahmini bir kez göründükten sonra
--- hafta (ya da maç) yeniden tahmine açılmaz.
+-- hafta (ya da maç) kendiliğinden yeniden tahmine açılmaz (admin açar: reopen_until; damga onu bozmaz).
 create or replace function private.stamp_locks(w smallint default null) returns int
 language plpgsql security definer set search_path = '' as $$
 declare
@@ -338,10 +377,12 @@ end $$;
 revoke all on function public.close_mode(), public.close_before(), private.week_close_hafta(smallint),
                        private.match_close_mac(smallint, smallint), public.match_close_at(smallint, smallint),
                        public.week_close_at(smallint), public.week_closed(smallint), public.match_locked(smallint, smallint),
+                       public.match_writable(smallint, smallint), private.match_started(smallint, smallint),
                        private.stamp_locks(smallint), private.weeks_keep_lock()
   from public, anon, authenticated;
 grant execute on function public.close_mode(), public.close_before(), public.match_close_at(smallint, smallint),
-                          public.week_close_at(smallint), public.week_closed(smallint), public.match_locked(smallint, smallint)
+                          public.week_close_at(smallint), public.week_closed(smallint), public.match_locked(smallint, smallint),
+                          public.match_writable(smallint, smallint)
   to authenticated;
 
 -- 11. tur: sunucu saati (epoch milisaniye). Site, telefon saati yanlışsa kilit ve geri sayımı buna göre kaydırır
@@ -442,13 +483,18 @@ create policy predictions_read on public.predictions for select to authenticated
   using (player_id = public.my_player_id()
          or public.is_admin()
          or (public.match_locked(week, idx) and public.is_member()));
+-- ======== TAHMİN YAZMA (yeniden çalıştırılabilir — tools/build-setup.mjs "tur14" güncellemesi bu bölümü alır) ========
+drop policy if exists predictions_own_insert on public.predictions;
+drop policy if exists predictions_own_update on public.predictions;
+drop policy if exists predictions_own_delete on public.predictions;
 create policy predictions_own_insert on public.predictions for insert to authenticated
-  with check (player_id = public.my_player_id() and not public.match_locked(week, idx));
+  with check (player_id = public.my_player_id() and public.match_writable(week, idx));
 create policy predictions_own_update on public.predictions for update to authenticated
-  using      (player_id = public.my_player_id() and not public.match_locked(week, idx))
-  with check (player_id = public.my_player_id() and not public.match_locked(week, idx));
+  using      (player_id = public.my_player_id() and public.match_writable(week, idx))
+  with check (player_id = public.my_player_id() and public.match_writable(week, idx));
 create policy predictions_own_delete on public.predictions for delete to authenticated
-  using (player_id = public.my_player_id() and not public.match_locked(week, idx));
+  using (player_id = public.my_player_id() and public.match_writable(week, idx));
+-- ======== TAHMİN YAZMA SONU ========
 
 grant select, insert, update, delete on public.push_subscriptions to authenticated;
 create policy push_own_read on public.push_subscriptions for select to authenticated
@@ -501,5 +547,5 @@ create trigger push_keep_recent after insert on public.push_subscriptions
 -- ---------- ANINDA GÜNCELLEME (Realtime postgres_changes) ----------
 -- Realtime INSERT/UPDATE olaylarını her abone için RLS ile süzer; DELETE olaylarını SÜZMEZ (birincil anahtar herkese
 -- gider). Bu yüzden predictions yayında DEĞİL: silinen tahminin (oyuncu, hafta, maç) bilgisi sızmasın. Başkalarının
--- tahmini zaten yalnız kilitli maçta görünür ve kilitli maçta değişmez; kendi tahmini kaydedince ön yüz yeniden yükler.
+-- tahmini zaten yalnız kilitli maçta görünür ve orada (admin açmadıkça) değişmez; kendi tahmini kaydedince ön yüz yeniden yükler.
 alter publication supabase_realtime add table public.results, public.fixtures, public.weeks;

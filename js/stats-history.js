@@ -18,6 +18,7 @@ import {
   seasonTable, headToHead,
 } from "./scoring.js";
 import { weekVisible, closeRule, isLocked } from "./lock.js";
+import { isByAdmin } from "./store.js";
 import { compareNames, dict } from "./util.js";
 import {
   chronoMatches, predOf, ptsAt, ratio, longestStreak, scoredFor, mixOf, favoriteScores, teamTable, weekDone, doneAvg,
@@ -77,6 +78,7 @@ function cellFor(model, player, week, idx, actual) {
     kind,                                   // "exact"|"outcome"|"wrong"|"none" (tahmin yok/yarım = 0) | null (sonuç yok)
     mark: kind ? KIND_MARK[kind] : "",
     points: actual ? (p ? p.points : 0) : null,
+    byAdmin: !!pred && isByAdmin(model, player, week, idx),   // 14. iş: tahmini admin girdi (gruba açık işaret)
     joker: m.joker,                         // etkin joker (kurallar o haftada geçerli)
     mult: m.mult,                           // 1 ya da 2 (derbi ya da joker; derbiye joker konmaz)
   };

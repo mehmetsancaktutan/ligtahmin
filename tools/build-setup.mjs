@@ -11,13 +11,14 @@
 //                                                                           + 80_season + 85_goals + 85_goals_seed, ekrana
 //                                                                           (kurulu projeye 6–7. tur güncellemesi: haftalık kilit,
 //                                                                           bildirim kademeleri, program, goller; tek işlem)
-//   node tools/build-setup.mjs tur13                                     -> supabase/update-13.sql: 00_schema KİLİT bölümü
-//                                                                           + 80_season AYARLAR bölümü (kurulu projeye 13. iş
-//                                                                           güncellemesi: tahmin kapanışı ayarı; tek işlem,
-//                                                                           yeniden çalıştırılabilir)
+//   node tools/build-setup.mjs tur14                                     -> supabase/update-14.sql: 00_schema KİLİT ve TAHMİN YAZMA
+//                                                                           bölümleri + 20_sync + 70_game + 80_season + 90_admin
+//                                                                           (kurulu projeye 14. iş güncellemesi: admin yetkileri;
+//                                                                           tek işlem, yeniden çalıştırılabilir)
+//   supabase/update-13.sql canlıya uygulandı; olduğu gibi durur, yeniden üretilmez.
 //
 // KURULUM.sql = 00_schema + 10_seed + 20_sync + 30_push + 40_cron + 50_admin + 60_invite + 70_game + 70_reactions + 80_season
-// + 85_goals + 85_goals_seed, tek işlemde (begin/commit). 85_goals_seed.sql tools/build-goals-sql.mjs ile üretilir. 40_cron.sql içindeki {{PROJECT_URL}} verilen adresle, 70_game.sql içindeki
+// + 85_goals + 85_goals_seed + 90_admin, tek işlemde (begin/commit). 85_goals_seed.sql tools/build-goals-sql.mjs ile üretilir. 40_cron.sql içindeki {{PROJECT_URL}} verilen adresle, 70_game.sql içindeki
 // {{RULES_FROM_WEEK}} joker/derbi kurallarının başlayacağı haftayla (varsayılan 16; 99 = kapalı) doldurulur.
 // Supabase SQL Editor'e yapıştırılıp boş projede bir kez çalıştırılır.
 
@@ -29,7 +30,7 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const SUPA = join(ROOT, "supabase");
 
 export const PARTS = ["00_schema.sql", "10_seed.sql", "20_sync.sql", "30_push.sql", "40_cron.sql", "50_admin.sql", "60_invite.sql",
-  "70_game.sql", "70_reactions.sql", "80_season.sql", "85_goals.sql", "85_goals_seed.sql"];
+  "70_game.sql", "70_reactions.sql", "80_season.sql", "85_goals.sql", "85_goals_seed.sql", "90_admin.sql"];
 export const GAME_PARTS = ["70_game.sql", "70_reactions.sql"];
 /** 5. tur güncellemesi: sync_tick devre dondurmayı çağırsın diye 40_cron da yeniden uygulanır (cron işleri aynı adla güncellenir). */
 export const SEASON_PARTS = ["40_cron.sql", "80_season.sql"];
@@ -38,10 +39,13 @@ export const TUR7_PARTS = ["00_schema.sql#KİLİT", "20_sync.sql", "30_push.sql"
   "85_goals_seed.sql"];
 export const LOCK_START = "-- ======== KİLİT (6. tur;";
 export const LOCK_END = "-- ======== KİLİT SONU ========";
-export const SETTINGS_START = "-- ======== AYARLAR (yeniden çalıştırılabilir";
-export const SETTINGS_END = "-- ======== AYARLAR SONU ========";
-/** 13. iş güncellemesi: KİLİT bölümü (kapanış ayarına bağlı kilit) + 80_season AYARLAR bölümü (ayar kısıtları, varsayılanlar, admin_set_setting). */
-export const TUR13_PARTS = ["00_schema.sql#KİLİT", "80_season.sql#AYARLAR"];
+export const WRITE_START = "-- ======== TAHMİN YAZMA (yeniden çalıştırılabilir";
+export const WRITE_END = "-- ======== TAHMİN YAZMA SONU ========";
+/**
+ * 14. iş güncellemesi. 70_game ayar varsayılanını ezmez (on conflict do nothing); admin_set_setting'in eski halini kurduğu için
+ * 80_season ondan SONRA gelir (güncel admin_set_setting ve freeze_half orada).
+ */
+export const TUR14_PARTS = ["00_schema.sql#KİLİT", "00_schema.sql#TAHMİN YAZMA", "20_sync.sql", "70_game.sql", "80_season.sql", "90_admin.sql"];
 export const EXAMPLE_URL = "https://ornek-proje.supabase.co";
 export const DEFAULT_RULES_FROM_WEEK = 16;
 const RULES_LINE = "-- Joker/derbi kurallarının başladığı hafta: ";
@@ -199,24 +203,28 @@ export function lockSection(schemaText) {
   return schemaText.slice(a, b + LOCK_END.length);
 }
 
-/** 80_season.sql içindeki işaretli ayar bölümü (json_ts_problem, ayar kısıtları ve varsayılanları, admin_set_setting). */
-export function settingsSection(seasonText) {
-  const a = seasonText.indexOf(SETTINGS_START), b = seasonText.indexOf(SETTINGS_END);
-  if (a < 0 || b < a) throw new Error("80_season.sql: AYARLAR bölümü işaretleri yok");
-  return seasonText.slice(a, b + SETTINGS_END.length);
+/** 00_schema.sql içindeki işaretli tahmin yazma politikaları (14. iş: public.match_writable). */
+export function writeSection(schemaText) {
+  const a = schemaText.indexOf(WRITE_START), b = schemaText.indexOf(WRITE_END);
+  if (a < 0 || b < a) throw new Error("00_schema.sql: TAHMİN YAZMA bölümü işaretleri yok");
+  return schemaText.slice(a, b + WRITE_END.length);
 }
 
 /**
- * Kurulu projeye 13. iş güncellemesi (tahmin kapanışı ayarı), tek işlem, yeniden çalıştırılabilir. Varsayılan ayar ("hafta", 60)
- * bugünkü kuraldır: uygulandığında hiçbir kilit değişmez. Sonra Edge Function `bildirim`i ve siteyi yeniden yayınla.
+ * Kurulu projeye (KURULUM + update-13) 14. iş güncellemesi: admin'e geniş yetki. Tek işlem, yeniden çalıştırılabilir. En başta o an
+ * kapalı bütün maçlar ESKİ kuralla damgalanır: geç son saatin artık geçerli olması hiçbir kapanmış maçı açmaz.
  */
-export function buildTur13Update(readPart = (n) => readFileSync(join(SUPA, n), "utf8")) {
-  const out = ["-- update-13.sql — 13. iş: admin'den tahmin kapanışı ayarı (close_mode, close_before_min) — tools/build-setup.mjs tur13 ile ÜRETİLDİ.",
-    "-- Kurulu projede SQL Editor'de bir kez çalıştırın (tek işlem; yeniden çalıştırmak zararsız). Varsayılan ayar bugünkü kural",
-    "-- (haftanın ilk maçından 1 saat önce hepsi birden): uygulanınca hiçbir kilit değişmez. Sonra Edge Function `bildirim`i",
-    "-- (index.ts + logic.ts) ve siteyi yeniden yayınlayın.", "", "begin;", ""];
-  for (const name of TUR13_PARTS) {
-    const text = name === "00_schema.sql#KİLİT" ? lockSection(readPart("00_schema.sql")) : settingsSection(readPart("80_season.sql"));
+export function buildTur14Update(readPart = (n) => readFileSync(join(SUPA, n), "utf8")) {
+  const out = ["-- update-14.sql — 14. iş: admin'e geniş yetki (kilidi aç/kapat, başkasının tahmini/jokeri, maç saati, takım, hesap bağlantısı, işlem",
+    "-- kaydı) — tools/build-setup.mjs tur14 ile ÜRETİLDİ. Kurulu projede (KURULUM.sql + update-13.sql) SQL Editor'de çalıştırın: tek işlem,",
+    "-- yeniden çalıştırmak zararsız. Zamanlanmış işlere (40_cron) dokunmaz. private.freeze_half da güncel haline gelir (80_season).",
+    "-- Sonra Edge Function `bildirim`i (index.ts + logic.ts) ve siteyi yeniden yayınlayın.", "", "begin;", "",
+    "-- Şu an kapalı maçlar yürürlükteki kuralla damgalanır (kural değişikliği geriye dönük kilit açmasın).",
+    "select private.stamp_locks();", ""];
+  for (const name of TUR14_PARTS) {
+    const text = name === "00_schema.sql#KİLİT" ? lockSection(readPart("00_schema.sql"))
+      : name === "00_schema.sql#TAHMİN YAZMA" ? writeSection(readPart("00_schema.sql"))
+      : fillPart(name, readPart(name), EXAMPLE_URL, DEFAULT_RULES_FROM_WEEK);
     out.push(partStart(name), text.trimEnd(), partEnd(name), "");
   }
   out.push("commit;", "");
@@ -270,13 +278,13 @@ async function main(argv) {
     process.stdout.write(buildTur7Update(argv[3]));
     return;
   }
-  if (arg === "tur13") {
-    writeFileSync(join(SUPA, "update-13.sql"), buildTur13Update());
-    console.log("yazıldı: supabase/update-13.sql");
+  if (arg === "tur14") {
+    writeFileSync(join(SUPA, "update-14.sql"), buildTur14Update());
+    console.log("yazıldı: supabase/update-14.sql");
     return;
   }
   if (arg === "-h" || arg === "--help") {
-    console.log("kullanım: node tools/build-setup.mjs <https://proje.supabase.co> [kural haftası] | seed | oyun [kural haftası] | sezon <https://proje.supabase.co> | tur7 <https://proje.supabase.co> | tur13");
+    console.log("kullanım: node tools/build-setup.mjs <https://proje.supabase.co> [kural haftası] | seed | oyun [kural haftası] | sezon <https://proje.supabase.co> | tur7 <https://proje.supabase.co> | tur14");
     return;
   }
   const url = arg ?? EXAMPLE_URL;

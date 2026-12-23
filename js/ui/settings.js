@@ -97,10 +97,10 @@ export function openPassword(app) {
   requestAnimationFrame(() => a.focus({ preventScroll: true }));
 }
 
-function toggle(label, hint, checked, onChange) {
+export function toggle(label, hint, checked, onChange) {
   const input = h("input", { type: "checkbox", class: "switch-input", checked, onchange: (e) => onChange(e.target.checked, e.target) });
   return h("label", { class: "switch" },
-    h("span", { class: "switch-text" }, h("b", null, label), h("span", null, hint)),
+    h("span", { class: "switch-text" }, h("b", null, label), h("span", { class: "switch-hint" }, hint)),
     input, h("span", { class: "switch-ui", "aria-hidden": "true" }));
 }
 
@@ -190,7 +190,7 @@ export async function openNotifications(app) {
   }
   if (!body.isConnected) return; // bu arada kapatıldı
   switches.append(
-    toggle("Hatırlatma", "Kapanıştan 24 sa, 2 sa ve 30 dk önce (eksik varsa) · hafta programı belli olunca", prefs.reminders, (v, el) => setPref("reminders", v, el)),
+    toggle("Hatırlatma", "Kapanıştan 24 sa, 2 sa ve 30 dk önce (eksik varsa) · hafta programı belli olunca · admin kilidi yeniden açınca", prefs.reminders, (v, el) => setPref("reminders", v, el)),
     toggle("Hafta sonucu", "Hafta bitince birinci ve senin puanın", prefs.results, (v, el) => setPref("results", v, el)));
   paint();
 }

@@ -1,6 +1,7 @@
 -- 70_game.sql — JOKER ve DERBİ (4. tur) + çarpanlı puan görünümleri.
 -- Sıra: 00_schema → 10_seed → 20_sync → 30_push → 40_cron → 50_admin → 60_invite → 70_game → 70_reactions.
--- Var olan bir projeye de tek başına uygulanabilir ve yeniden çalıştırılabilir (if not exists / drop if exists).
+-- Var olan bir projeye de uygulanabilir ve yeniden çalıştırılabilir (if not exists / drop if exists); 14. işten beri 00_schema
+-- KİLİT bölümünü (public.match_writable) ister ve ardından 80_season uygulanır (admin_set_setting'in güncel hali orada).
 -- {{RULES_FROM_WEEK}} tools/build-setup.mjs tarafından doldurulur (varsayılan 16).
 --
 -- Kurallar (js/scoring.js ve supabase/functions/bildirim/logic.ts ile aynı):
@@ -12,7 +13,7 @@
 --     eski kayıtta derbide joker kalmışsa görünümler joker çarpanını uygulamaz. Çarpan en çok 2.
 --   * puan = taban (3/1/0) × çarpan (derbi 2 · joker 2 · değilse 1).
 --   * Joker kilidi: mevcut joker maçı kilitliyse o haftanın jokeri artık değişmez (taşınamaz, silinemez);
---     kilitli maça joker konamaz. Başkasının jokeri, joker maçı kilitlenince görünür; admin hepsini görür.
+--     kilitli maça joker konamaz (admin yeniden açtıysa yazılır: public.match_writable, 14. iş). Başkasının jokeri, joker maçı kilitlenince görünür; admin hepsini görür.
 
 -- ---------- AYARLAR ----------
 
@@ -111,17 +112,17 @@ begin
     if new.player_id <> old.player_id or new.week <> old.week then
       raise exception 'joker başka haftaya taşınamaz' using errcode = '42501';
     end if;
-    if new.idx <> old.idx and public.match_locked(old.week, old.idx) then
+    if new.idx <> old.idx and not public.match_writable(old.week, old.idx) then
       raise exception 'joker maçı kilitli' using errcode = '42501';
     end if;
     new.updated_at := now();
   elsif tg_op = 'DELETE' then
-    if public.match_locked(old.week, old.idx) then
+    if not public.match_writable(old.week, old.idx) then
       raise exception 'joker maçı kilitli' using errcode = '42501';
     end if;
     return old;
   end if;
-  if public.match_locked(new.week, new.idx) then
+  if not public.match_writable(new.week, new.idx) then
     raise exception 'maç kilitli' using errcode = '42501';
   end if;
   if public.joker_on_derby(new.week, new.idx) then
@@ -149,14 +150,14 @@ create policy jokers_read on public.jokers for select to authenticated
          or (public.match_locked(week, idx) and public.is_member()));
 create policy jokers_own_insert on public.jokers for insert to authenticated
   with check (player_id = public.my_player_id() and week >= public.rules_from_week()
-              and not public.match_locked(week, idx) and not public.joker_on_derby(week, idx));
--- using: eski satırın maçı kilitsiz (derbideki eski joker taşınabilir) · with check: yeni maç kilitsiz ve derbi değil
+              and public.match_writable(week, idx) and not public.joker_on_derby(week, idx));
+-- using: eski satırın maçı yazılabilir (derbideki eski joker taşınabilir) · with check: yeni maç kilitsiz ve derbi değil
 create policy jokers_own_update on public.jokers for update to authenticated
-  using      (player_id = public.my_player_id() and not public.match_locked(week, idx))
+  using      (player_id = public.my_player_id() and public.match_writable(week, idx))
   with check (player_id = public.my_player_id() and week >= public.rules_from_week()
-              and not public.match_locked(week, idx) and not public.joker_on_derby(week, idx));
+              and public.match_writable(week, idx) and not public.joker_on_derby(week, idx));
 create policy jokers_own_delete on public.jokers for delete to authenticated
-  using (player_id = public.my_player_id() and not public.match_locked(week, idx));
+  using (player_id = public.my_player_id() and public.match_writable(week, idx));
 
 -- jokers Realtime yayınında DEĞİL: DELETE olayları RLS'siz yayılır ((oyuncu, hafta) bilgisi kilitten önce sızmasın).
 

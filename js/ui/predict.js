@@ -25,16 +25,17 @@ import {
   DERBY_MULT, JOKER_MULT,
 } from "../scoring.js";
 import {
-  isLocked, canSeePrediction, kickoffPassed, canSeeJoker, jokerFrozen, weekCloseInfo, isPostponed, closeRule, matchCloseAt,
+  isLocked, isWritable, reopenUntil, reopenInfo, canSeePrediction, kickoffPassed, canSeeJoker, jokerFrozen, weekCloseInfo, isPostponed,
+  closeRule, matchCloseAt,
 } from "../lock.js";
 import { weekSummary, crowd, winterCup, cupOpponent, missedPrediction } from "../stats.js";
-import { REACTION_EMOJIS } from "../store.js";
+import { REACTION_EMOJIS, isByAdmin } from "../store.js";
 import { formatCountdown } from "../util.js";
 import { h, crest, pointBadge, scoreControl, playerBadge, fmtScore, fmtKickoff, statusLabel, icon, crownMark, modal, cupMark } from "./dom.js";
 import { segBar } from "./viz.js";
 import { takeFresh, maybeConfetti } from "./live.js";
 import { onceCard, pushCard } from "./moments.js";
-import { closeText, openWeekProgram, teamLink, matchContextPanel, goalList, shortName, whenShort } from "./lig.js";
+import { closeText, openWeekProgram, teamLink, matchContextPanel, goalList, shortName, whenShort, untilText, reopenText, closeCountdown } from "./lig.js";
 import { seasonCta } from "./season.js";
 import { shareCard, weekCardSpec } from "./share.js";
 import { matchChips } from "./history.js";
@@ -61,6 +62,8 @@ const pairCode = (model, week, idx) => { const t = fixtureTeams(model, week, idx
  *   kapanmış "Tahminler kapandı · 19:00", kesinleşen "Kesinleşti". Çip nötr; son 2 saatte sarı çerçeve, son 30 dakikada dolu
  *   (urgency; her saniye yeniden değerlendirilir). Sağında takvim simgesi (programı açar). progress: () => {done, total} —
  *   tahmin ilerlemesi program penceresinde yazılır (durum satırı tek amaçlı kalsın).
+ *   14. iş: admin haftayı (ya da bir maçını) yeniden açtıysa ilk çip "Admin açtı · 21:30'a kadar · 1 sa 20 dk"; maçlar ayrı ayrı
+ *   kapanacaksa (saati gelen kapanır) sıradaki: "Admin açtı · sıradaki 20:00'ye kadar · 40 dk", her kartta kendi bitişi.
  *   extra: satırın sonuna eklenen öğeler (sezon tahmini / kupa çipi, "Ben ▾", salt okunur).
  *   hideLock: ara kartı geri sayımı zaten gösteriyorsa kilit çipi yok. noCount: "x/9 sonuç" çipi yok (kupa çipine ya da
  *   "Ben ▾"e yer; kapanmış haftada sonuç sayısı hafta özetinde). compact: dar satır, "Tahminler" sözü düşer.
@@ -77,14 +80,26 @@ export function weekHeader(app, { progress, extra, hideLock, noCount, compact } 
     type: "button", class: ["chip", "chip-btn", cls], "aria-haspopup": "dialog",
     onclick: () => openWeekProgram(app, week, { progress }),
   }, content, h("span", { class: "visually-hidden" }, ". Haftanın programı"), h("span", { class: "chip-cal", "aria-hidden": "true" }, icon("calendar", 15)));
-  if (res === MATCHES_PER_WEEK) {
+  const re = hideLock ? null : reopenInfo(model, week, now);
+  if (!re && res === MATCHES_PER_WEEK) {
     return h("div", { class: "wk-status" }, title, progBtn("chip-done", icon("check", 16), "Kesinleşti"), tail);
   }
   let allLocked = true;
   for (let i = 0; i < MATCHES_PER_WEEK && allLocked; i++) allLocked = isLocked(model, week, i, now);
   const ct = closeText(weekCloseInfo(model, week, now), { short: !!compact });
   let lockLine = null;
-  if (!hideLock) {
+  if (re) {
+    const cd = h("span", { dataset: { countdown: "1" } });
+    cd.countdownText = (t) => `${reopenText(re, t)}${re.next > t ? ` · ${closeCountdown(re.next - t).replace(/ /g, "\u00a0")}` : ""}`;
+    cd.textContent = cd.countdownText(now);
+    lockLine = progBtn("chip-open chip-reopen", icon("unlock", 15), cd);
+    cd.countdownState = (t) => {
+      const u = urgency(re.next - t);
+      lockLine.classList.toggle("is-soon", u === "soon");
+      lockLine.classList.toggle("is-urgent", u === "urgent");
+    };
+    cd.countdownState(now);
+  } else if (!hideLock) {
     if (ct.state === "closed" || allLocked) {
       lockLine = progBtn("chip-locked", icon("lock", 15), h("span", null, ct.state === "closed" ? ct.text(now) : "Tahminler kapandı"));
     } else if (ct.state === "open") {
@@ -223,7 +238,8 @@ function everyoneList(app, week, idx, actual, locked) {
     rows.push(h("li", { class: ["pick", kind ? `pick-${kind}` : null, missed && !missed.half ? "pick-none" : null, p === state.me ? "is-me" : null, tray ? "is-rx-open" : null] },
       playerBadge(p),
       h("span", { class: "pick-name" }, p === state.me ? "Ben" : p,
-        joker ? h("span", { class: "pick-joker", title: "Joker", "aria-label": "Joker" }, icon("star", 12, "ico-fill")) : null),
+        joker ? h("span", { class: "pick-joker", title: "Joker", "aria-label": "Joker" }, icon("star", 12, "ico-fill")) : null,
+        pred && isByAdmin(state.model, p, week, idx) ? h("span", { class: "by-admin", title: "Admin girdi", "aria-label": "Admin girdi" }, "admin") : null),
       h("span", { class: "pick-score" }, pred ? fmtScore(pred) : missed ? "Tahmin yok" : "—"),
       kind && kind !== "none" ? pointBadge(kind, { small: true, points: pf?.points, mult: pf?.mult })
         : missed ? h("span", { class: "visually-hidden" }, ", 0 puan") : h("span"),
@@ -297,7 +313,9 @@ function matchCard(app, week, idx, ctx) {
   const locked = isLocked(model, week, idx, app.now());
   const owner = ctx.owner;
   const visible = owner ? canSeePrediction(model, state.me, owner, week, idx, app.now(), app.isAdmin()) : false;
-  const editable = ctx.editable && !locked;
+  // 14. iş: admin yeniden açtıysa kilitli maç da düzenlenir (herkesin tahmini görünür kalır)
+  const editable = ctx.editable && isWritable(model, week, idx, app.now());
+  const until = locked ? reopenUntil(model, week, idx, app.now()) : null;
   const saved = owner ? model.predictions[owner]?.[week]?.[idx] || null : null;
   const mineLabel = owner === state.me ? "Tahminin" : owner;
   const rules = rulesActive(model, week);
@@ -307,7 +325,7 @@ function matchCard(app, week, idx, ctx) {
 
   const warn = h("p", { class: "card-warn", role: "status" });
   // düzenlenen derbi kartında kalkan meta satırında değil, joker yıldızının yerinde ("×2" ile)
-  const closeNote = matchCloseNote(model, week, idx, locked);
+  const closeNote = until !== null ? (ctx.reopenSplit ? untilText(until, app.now()) : null) : matchCloseNote(model, week, idx, locked);
   const meta = matchMeta(app, week, idx, locked, actual, [multTag(derby && !editable, isJoker && !editable),
     closeNote ? h("span", { class: "match-close" }, closeNote) : null]);
   const side = h("span", { class: "match-mine" });
@@ -321,6 +339,7 @@ function matchCard(app, week, idx, ctx) {
       scoreControl({ value: e.home, label: `${home} golü`, onChange: onSide("home") }),
       scoreControl({ value: e.away, label: `${away} golü`, onChange: onSide("away") }),
     ], app);
+    if (actualRaw) side.append(h("span", { class: "tag" }, `Sonuç ${fmtScore(actualRaw)}`));
     // joker: haftada tek, derbi olmayan maça; başka maça dokununca taşınır, aynı maça dokununca kalkar. Joker maçı
     // kilitlenince donar. Derbi kartında yıldız yok: yerinde derbi kalkanı "×2" (derbi zaten ×2, joker konmaz).
     if (derby) {
@@ -358,13 +377,14 @@ function matchCard(app, week, idx, ctx) {
     if (actualRaw && !actual) side.prepend(h("span", { class: "tag tag-warn" }, "Skor eksik"));
   }
 
-  const cls = ["match", editable ? "is-edit" : null, locked ? "is-locked" : null, actual ? "has-result" : null,
+  const cls = ["match", editable ? "is-edit" : null, locked && !editable ? "is-locked" : null, actual ? "has-result" : null,
     derby ? "is-derby" : null, isJoker ? "is-joker" : null];
   const list = (locked || app.isAdmin()) ? everyoneList(app, week, idx, actual, locked) : null;
   // grup satırı yalnız kilitli maçta (crowd kilitsizken null döner)
   const c = crowd(model, week, idx, locked === true);
   // kapanmış hafta: herkesin tahmini skorun altında çip satırı (kapanmamış haftada matchPicks null → yok)
-  const chips = locked ? matchChips(app, week, idx) : null;
+  // (yeniden açılıp düzenlenen kartta çip yok: giriş alanı sade kalsın, "Herkesin tahmini" altında katlı)
+  const chips = locked && !editable ? matchChips(app, week, idx) : null;
   let card;
   if (list && !editable) {
     // kartın tamamı dokununca açılır; açık/kapalı durumu yeniden çizimde korunur
@@ -383,7 +403,7 @@ function matchCard(app, week, idx, ctx) {
   }
   card.append(warn);
   // açık kart: "i" ile kart içinde maç bağlamı (varsayılan kapalı; düğme meta satırında, kartın kapalı yüksekliği değişmez)
-  if (!locked) addContext(app, card, meta, week, idx, warn);
+  if (!locked || editable) addContext(app, card, meta, week, idx, warn);
   if (fresh && owner === state.me && isPlayer(owner) && matchKind(saved, actual) === "exact") {
     // kart sayfaya girip bir kare boyandıktan sonra (sökülmüş karta konfeti eklenmez; maybeConfetti isConnected bakar)
     requestAnimationFrame(() => requestAnimationFrame(() => maybeConfetti(card, week, idx, owner)));
@@ -628,10 +648,12 @@ export function renderPredict(app) {
   // kilitli kart açılınca herkesin tahmini zaten görünür); admin ve oyuncu olmayan her zaman seçer
   let anyLocked = false;
   let allLocked = true;
+  let anyOpen = false;      // hâlâ yazılabilen maç var (kapanmamış ya da admin yeniden açtı)
   for (let i = 0; i < MATCHES_PER_WEEK; i++) {
     const l = isLocked(state.model, week, i, now);
     anyLocked ||= l;
     allLocked &&= l;
+    anyOpen ||= isWritable(state.model, week, i, now);
   }
   const choose = allLocked || app.isAdmin() || !isPlayer(state.me);
   if (!choose && isPlayer(state.me)) state.viewPlayer = state.me;
@@ -645,7 +667,6 @@ export function renderPredict(app) {
   // maç varken; durum satırında ayrı çip değil, program penceresinde ("Tahminin: 5/9 · 4 eksik") — satır tek amaçlı kalsın.
   const visible = [...Array(MATCHES_PER_WEEK).keys()].filter((i) =>
     canSeePrediction(state.model, state.me, owner, week, i, now, app.isAdmin()));
-  const anyOpen = !allLocked;
   const countDone = () => {
     let n = 0;
     for (const i of visible) {
@@ -678,17 +699,20 @@ export function renderPredict(app) {
   const view = h("div", { class: "view view-predict" });
   view.append(app.weekPicker(), weekHeader(app, { progress, extra, hideLock: !!brk, noCount: !!cup || allLocked, compact: !!cup || (!!once && !!cta) }));
   // joker hatırlatması yalnız jokerin konabileceği (kilitsiz, derbi olmayan) maç varken
-  const jokerSlot = rules && [...Array(MATCHES_PER_WEEK).keys()].some((i) => !isLocked(state.model, week, i, now) && !isDerbyMatch(state.model, week, i));
+  const jokerSlot = rules && [...Array(MATCHES_PER_WEEK).keys()].some((i) => isWritable(state.model, week, i, now) && !isDerbyMatch(state.model, week, i));
   const note = weekNote(app, week, rules && mine && isPlayer(owner) ? { idx: jokerIdx, hint: jokerOpen && !frozen && jokerSlot } : null);
   const push = once ? null : pushCard(app);
   const slot = topSlot(app, week, { brk, note, anyOpen, once, cta: once ? null : cta });
   if (slot) view.append(slot);
 
   const list = h("div", { class: "matches" });
-  const miss = missLine(app, owner, week, visible);
+  const re = reopenInfo(state.model, week, now);
+  const reopenSplit = !!re && re.next < re.until;   // maçlar ayrı kapanıyor: her açık kartta kendi bitişi
+  // kendi görünümünde hâlâ girilebilen maç "girmedin" sayılmaz
+  const miss = missLine(app, owner, week, editable ? visible.filter((i) => !isWritable(state.model, week, i, now)) : visible);
   if (miss) list.append(miss);
   matchOrder(state.model, week).forEach((i, k) => {
-    list.append(matchCard(app, week, i, { owner, editable, joker: jokerIdx, jokerOpen, jokerFrozen: frozen }));
+    list.append(matchCard(app, week, i, { owner, editable, joker: jokerIdx, jokerOpen, jokerFrozen: frozen, reopenSplit }));
     // bildirim kartı kaydırılan listenin içinde, 3. karttan sonra (375×812'de ilk 3 kart görünür kalır)
     if (push && k === 2) list.append(push);
   });

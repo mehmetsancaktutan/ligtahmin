@@ -30,8 +30,18 @@
 //             resultWarnings() -> [{week, idx, home, away, kickoff, kind: "gecikti"|"takip_bitti"}]           (admin)
 //             now() -> ms   deponun saati (demo ?simdi=... ile değişebilir; Supabase'de gerçek saat)
 //
+//   14. iş:   (hepsi admin; hata StoreError)
+//             reopen(week, idx | null, untilIso, started) -> {opened, skippedStarted}   kilidi aç (yalnız yazma; lock.js isWritable)
+//             reclose(week, idx | null) -> {closed}                                     hemen kapat
+//             setPredictionFor(player, week, idx, {home, away} | null) · setJokerFor(player, week, idx | null) -> değişti mi
+//             setFixture(week, idx, {kickoff?, status?}) · autoFixture(week, idx)       elle saat/erteleme · otomatiğe dön
+//             setTeam(player, takımKodu) · unlink(player) -> yeni davet kodu · adminLog(limit) -> [{id, at, actor, action, detail}]
+//             players() -> [{id, name, login, team}]
+//
 // Model'e eklenenler (eski biçim yalnız settings/jokers'ı __SETTINGS__/__JOKERS__ olarak taşır):
-//   fixtures:     {hafta: {idx: {home, away, kickoff: ISO|null, status: string|null}}}
+//   fixtures:     {hafta: {idx: {home, away, kickoff: ISO|null, status: string|null, tentative, lockedAt,
+//                 reopenUntil: ISO|null, reopenStarted: bool, manual: bool, autoState: {kickoff, tentative, status}|null}}}   (son dördü 14. iş)
+//   byAdmin:      {oyuncu: {hafta: {idx: true}}}   tahmini admin girdi (herkese görünür işaret)
 //   resultSource: {hafta: {idx: "admin"|"api"|"legacy"}}
 //   settings:     {rulesFromWeek}   joker/derbi çarpanlarının başladığı hafta (99 = kapalı)
 //   jokers:       {oyuncu: {hafta: idx}}   (Supabase'de başkasının jokeri ancak joker maçı kilitlenince gelir)
@@ -47,11 +57,13 @@
 // Depo kilidi kendisi de uygular: kilitli maça tahmin yazma StoreError("LOCKED") ile reddedilir
 // (Supabase'de asıl kilidi RLS yapar). Toplu kayıt ya hep ya hiç: bir maç bile kilitliyse hiçbiri yazılmaz.
 
-import { FIXTURES, PLAYERS, isPlayer, isWeek, isIdx, isScore, WEEKS, MATCHES_PER_WEEK, SEASON_QUESTIONS } from "./data.js";
+import { FIXTURES, PLAYERS, TEAM_NAMES, isPlayer, isWeek, isIdx, isScore, WEEKS, MATCHES_PER_WEEK, SEASON_QUESTIONS } from "./data.js";
 import { dict, hasOwn, isPlainObject, canonicalInt, normalizeIso } from "./util.js";
-import { isLocked, jokerProblem, seasonLocked, JOKER_DERBY_MESSAGE, isCloseMode, isCloseBefore, stampLocks } from "./lock.js";
+import {
+  isLocked, isWritable, matchStarted, isPostponed, jokerProblem, seasonLocked, JOKER_DERBY_MESSAGE, isCloseMode, isCloseBefore, stampLocks,
+} from "./lock.js";
 import { cloneModel, cleanTeamList } from "./legacy.js";
-import { isComplete, relegationCount, RULES_OFF } from "./scoring.js";
+import { isComplete, relegationCount, RULES_OFF, rulesActive, isDerbyMatch } from "./scoring.js";
 
 export const RESULT_SOURCES = Object.freeze(["admin", "api", "legacy"]);
 
@@ -90,20 +102,164 @@ export function applyPredictions(model, player, week, changes, now) {
   if (!isPlayer(player)) throw new StoreError("INVALID", "Oyuncu bilinmiyor.");
   if (!Number.isInteger(week) || !isWeek(week)) throw new StoreError("INVALID", "Hafta geçersiz.");
   const list = normalizeChanges(changes);
-  const locked = list.filter(([idx]) => isLocked(model, week, idx, now)).map(([idx]) => idx);
+  const locked = list.filter(([idx]) => !isWritable(model, week, idx, now)).map(([idx]) => idx);
   if (locked.length) {
     throw new StoreError("LOCKED", "Kilitli maçın tahmini değiştirilemez.", { week, idx: locked });
   }
-  for (const [idx, entry] of list) {
-    if (entry) {
-      ((model.predictions[player] ??= dict())[week] ??= dict())[idx] = entry;
-    } else if (model.predictions[player]?.[week]) {
-      delete model.predictions[player][week][idx];
-      if (!Object.keys(model.predictions[player][week]).length) delete model.predictions[player][week];
-    }
-  }
+  // skor değişmediyse "admin girdi" işareti durur (SQL predictions_by_admin tetiği)
+  for (const [idx, entry] of list) putPrediction(model, player, week, idx, entry, isByAdmin(model, player, week, idx) && sameEntry(model.predictions[player]?.[week]?.[idx], entry));
   return list.length;
 }
+
+const sameEntry = (a, b) => (a?.home ?? null) === (b?.home ?? null) && (a?.away ?? null) === (b?.away ?? null);
+
+/** Tahmini yazar/siler (yerinde, kuralsız) ve "admin girdi" işaretini günceller. */
+function putPrediction(model, player, week, idx, entry, byAdmin) {
+  if (entry) {
+    ((model.predictions[player] ??= dict())[week] ??= dict())[idx] = entry;
+  } else if (model.predictions[player]?.[week]) {
+    delete model.predictions[player][week][idx];
+    if (!Object.keys(model.predictions[player][week]).length) delete model.predictions[player][week];
+  }
+  if (entry && byAdmin) (((model.byAdmin ??= dict())[player] ??= dict())[week] ??= dict())[idx] = true;
+  else if (model.byAdmin?.[player]?.[week]) delete model.byAdmin[player][week][idx];
+}
+
+/** Bu tahmini admin mi girdi (SQL predictions.by_admin)? */
+export const isByAdmin = (model, player, week, idx) => model?.byAdmin?.[player]?.[week]?.[idx] === true;
+
+// ---------- 14. iş: admin yetkileri (SQL 90_admin.sql ile aynı kurallar; hepsi yerinde uygular) ----------
+
+export const REOPEN_MAX_MS = 14 * 86400000;
+const needWeek = (week) => { if (!Number.isInteger(week) || !isWeek(week)) throw new StoreError("INVALID", "Hafta geçersiz."); };
+const needMatch = (week, idx) => { needWeek(week); if (!isIdx(idx)) throw new StoreError("INVALID", "Maç geçersiz."); };
+const scopeOf = (week, idx) => {
+  needWeek(week);
+  if (idx === null) return Array.from({ length: MATCHES_PER_WEEK }, (_, i) => i);
+  needMatch(week, idx);
+  return [idx];
+};
+
+/**
+ * Kilidi aç (admin_reopen): haftanın (idx null) kapalı maçları ya da tek maç, until'e kadar. started false: başlamış/sonuçlanmış maç atlanır,
+ * açılan maç başlayınca kapanır (reopenStarted false). started true: hepsi süre dolana kadar açık. @returns {{opened, skippedStarted}}
+ */
+export function applyReopen(model, week, idx, untilIso, started = false, now = Date.now()) {
+  const list = scopeOf(week, idx);
+  const until = Date.parse(untilIso ?? "");
+  if (!Number.isFinite(until) || until <= now || until > now + REOPEN_MAX_MS) {
+    throw new StoreError("INVALID", "Süre şimdi ile 14 gün arasında olmalı.");
+  }
+  let opened = 0, skippedStarted = 0;
+  for (const i of list) {
+    if (!started && matchStarted(model, week, i, now)) { skippedStarted++; continue; }
+    if (!isLocked(model, week, i, now)) continue;   // hâlâ açık maç kendi kuralında kalır
+    const f = model.fixtures[week][i];
+    const ko = Date.parse(f.kickoff ?? "");
+    const cut = !started && Number.isFinite(ko) && !isPostponed(model, week, i) ? Math.min(until, ko) : until;
+    f.reopenUntil = new Date(cut).toISOString();
+    f.reopenStarted = !!started;
+    opened++;
+  }
+  return { opened, skippedStarted };
+}
+
+/** Hemen kapat (admin_reclose): yeniden açma biter, açık maç damgalanır. @returns {{closed}} yazmaya açıkken kapanan maç sayısı */
+export function applyReclose(model, week, idx, now = Date.now()) {
+  const list = scopeOf(week, idx);
+  const closed = list.filter((i) => isWritable(model, week, i, now)).length;
+  if (closed) {
+    for (const i of list) {
+      const f = model.fixtures[week][i];
+      f.reopenUntil = null;
+      f.reopenStarted = false;
+      f.lockedAt ??= new Date(now).toISOString();
+    }
+  }
+  return { closed };
+}
+
+/** Admin oyuncunun tahminini yazar (kilitli maç dahil); entry null = sil. @returns {boolean} değişti mi */
+export function applyAdminPrediction(model, player, week, idx, entry) {
+  if (!isPlayer(player)) throw new StoreError("INVALID", "Oyuncu bilinmiyor.");
+  needMatch(week, idx);
+  const [[, next]] = normalizeChanges({ [idx]: entry });
+  if (next && !isComplete(next)) throw new StoreError("INVALID", "İki skoru da gir.", { week, idx });
+  const cur = model.predictions[player]?.[week]?.[idx] || null;
+  if (sameEntry(cur, next)) return false;
+  putPrediction(model, player, week, idx, next, true);
+  return true;
+}
+
+/** Admin oyuncunun jokerini koyar/taşır/kaldırır (kilitli maç dahil); derbi yasağı ve kural haftası geçerli. */
+export function applyAdminJoker(model, player, week, idx) {
+  if (!isPlayer(player)) throw new StoreError("INVALID", "Oyuncu bilinmiyor.");
+  needWeek(week);
+  if (idx !== null) {
+    needMatch(week, idx);
+    if (!rulesActive(model, week)) throw new StoreError("RULES", "Bu hafta joker yok.", { week });
+    if (isDerbyMatch(model, week, idx)) throw new StoreError("DERBY", JOKER_DERBY_MESSAGE, { week, idx });
+  }
+  if ((model.jokers?.[player]?.[week] ?? null) === idx) return false;
+  model.jokers ??= dict();
+  if (idx === null) {
+    delete model.jokers[player][week];
+    if (!Object.keys(model.jokers[player]).length) delete model.jokers[player];
+  } else (model.jokers[player] ??= dict())[week] = idx;
+  return true;
+}
+
+/** Elle ayarlanabilen maç durumları (admin_set_fixture). */
+export const FIXTURE_STATUSES = Object.freeze(["NS", "PST", "CANC"]);
+const KICKOFF_RANGE_MS = 400 * 86400000;
+
+/** Maç saatini/durumunu elle ayarlar (verilmeyen alan kalır). Önce damga: kapanmış maçı açmaz. */
+export function applyFixture(model, week, idx, { kickoff = null, status = null } = {}, now = Date.now()) {
+  needMatch(week, idx);
+  if (kickoff === null && status === null) throw new StoreError("INVALID", "Saat ya da durum gerekli.");
+  if (status !== null && !FIXTURE_STATUSES.includes(status)) throw new StoreError("INVALID", "Durum geçersiz.");
+  const iso = kickoff === null ? null : normalizeIso(kickoff);
+  if (kickoff !== null && (!iso || Math.abs(Date.parse(iso) - now) > KICKOFF_RANGE_MS)) throw new StoreError("INVALID", "Saat geçersiz.");
+  stampLocks(model, now, week);
+  const f = model.fixtures[week][idx];
+  if (!f.manual) f.autoState = { kickoff: f.kickoff, tentative: f.tentative, status: f.status };
+  if (iso) { f.kickoff = iso; f.tentative = false; }
+  if (status !== null) f.status = status;
+  f.manual = true;
+}
+
+/** Otomatiğe dön: saat/durum otomatiğin son değerine döner. @returns {boolean} değişti mi */
+export function applyAutoFixture(model, week, idx, now = Date.now()) {
+  needMatch(week, idx);
+  const f = model.fixtures[week][idx];
+  if (!f.manual) return false;
+  stampLocks(model, now, week);
+  const a = f.autoState || {};
+  f.kickoff = normalizeIso(a.kickoff) || null;
+  f.tentative = a.tentative === true;
+  f.status = cleanStatus(a.status);
+  f.manual = false;
+  f.autoState = null;
+  return true;
+}
+
+/** admin_recent_log satırları → [{id, at, actor, action, detail}]; bozuk satır atlanır (metni ui/admin.js adminLogText). */
+export function normalizeAdminLog(rows) {
+  const out = [];
+  for (const r of Array.isArray(rows) ? rows : []) {
+    if (!isPlainObject(r) || typeof r.action !== "string") continue;
+    const at = normalizeIso(typeof r.at === "string" ? r.at : r.at instanceof Date ? r.at.toISOString() : "");
+    if (!at) continue;
+    out.push({
+      id: Number(r.id) || 0, at, action: r.action, detail: isPlainObject(r.detail) ? r.detail : {},
+      actor: typeof r.actor === "string" && r.actor.length <= 40 ? r.actor : null,
+    });
+  }
+  return out;
+}
+
+/** Takım kodunun geçerliliği (admin_set_team). */
+export const isTeamCode = (t) => typeof t === "string" && hasOwn(TEAM_NAMES, t);
 
 /** Gerçek skorları uygular (admin; kaynak "admin" olur). Gerçek skor kilitten etkilenmez. */
 export function applyResults(model, week, changes) {
@@ -400,11 +556,13 @@ export function summarizeReactions(rows, viewer = null) {
   return out;
 }
 
-export function applyDeadline(model, week, iso) {
+/** Son saati uygular (admin). Önce o an kilitli maçlar damgalanır (SQL weeks_keep_lock): son saat kapanmış maçı açmaz. */
+export function applyDeadline(model, week, iso, now = Date.now()) {
   if (!Number.isInteger(week) || !isWeek(week)) throw new StoreError("INVALID", "Hafta geçersiz.");
-  if (iso === null) { delete model.deadlines[week]; return; }
-  const norm = normalizeIso(iso);
-  if (!norm) throw new StoreError("INVALID", "Tarih geçersiz.");
+  const norm = iso === null ? null : normalizeIso(iso);
+  if (iso !== null && !norm) throw new StoreError("INVALID", "Tarih geçersiz.");
+  stampLocks(model, now, week);
+  if (norm === null) { delete model.deadlines[week]; return; }
   model.deadlines[week] = norm;
 }
 
@@ -413,8 +571,25 @@ export function baseFixtures() {
   const out = dict();
   FIXTURES.forEach((list, wi) => {
     const wk = (out[wi + 1] = dict());
-    list.forEach(([home, away], i) => { wk[i] = { home, away, kickoff: null, status: null, tentative: false, lockedAt: null }; });
+    list.forEach(([home, away], i) => { wk[i] = { home, away, kickoff: null, status: null, tentative: false, lockedAt: null, reopenUntil: null, reopenStarted: false, manual: false, autoState: null }; });
   });
+  return out;
+}
+
+/** {kickoff, tentative, status} (fixtures.auto_state) doğrulanmış kopyası ya da null. */
+export const cleanAutoState = (v) => (isPlainObject(v)
+  ? { kickoff: normalizeIso(v.kickoff) || null, tentative: v.tentative === true, status: cleanStatus(v.status) } : null);
+
+/** "Admin girdi" işaretleri: yalnız var olan tahminler için {oyuncu: {hafta: {idx: true}}}. */
+function cleanByAdmin(src, predictions) {
+  const out = dict();
+  for (const p of Object.keys(src || {})) {
+    for (const w of Object.keys(src[p] || {})) {
+      for (const i of Object.keys(src[p][w] || {})) {
+        if (src[p][w][i] === true && predictions[p]?.[w]?.[i]) ((out[p] ??= dict())[w] ??= dict())[i] = true;
+      }
+    }
+  }
   return out;
 }
 
@@ -433,10 +608,15 @@ export function cloneFull(model) {
       base.status = cleanStatus(f.status);
       base.tentative = f.tentative === true;
       base.lockedAt = normalizeIso(f.lockedAt) || null;
+      base.reopenUntil = normalizeIso(f.reopenUntil) || null;
+      base.reopenStarted = f.reopenStarted === true;
+      base.manual = f.manual === true;
+      base.autoState = base.manual ? cleanAutoState(f.autoState) : null;
     }
   }
   const hf = cleanHalfFreeze(model.settings?.halfFreeze);
   if (hf) out.settings = { ...out.settings, halfFreeze: hf };
+  out.byAdmin = cleanByAdmin(model.byAdmin, out.predictions);
   out.goals = cleanGoals(model.goals);
   out.programAt = dict();
   for (const w of Object.keys(model.programAt || {})) {

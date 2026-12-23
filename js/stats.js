@@ -1,7 +1,7 @@
 // İstatistik ve rozetler. Saf modül (DOM yok). Puan kuralı scoring.js'ten gelir, burada yeniden tanımlanmaz.
 // Yalnız kilitli maçlar sayılır: başkasının istatistiği, henüz gizli tahminlerini sızdırmaz.
 
-import { PLAYERS, WEEKS, MATCHES_PER_WEEK, CLUBS, PLAYER_TEAM } from "./data.js";
+import { PLAYERS, WEEKS, MATCHES_PER_WEEK, CLUBS, playerTeam } from "./data.js";
 import {
   matchKind, isComplete, isDerby, seasonTable, seasonTableFor, weekTable, resolvedWeeks, resolvedCount, rulesActive,
 } from "./scoring.js";
@@ -266,7 +266,7 @@ export function records(model) {
 }
 
 /** Oyuncu takımı kodu -> taraftarı olduğu kulüp (tr: yok). */
-export const FAN_TEAM = Object.freeze({ gs: "Galatasaray", bjk: "Beşiktaş", fb: "Fenerbahçe", tr: null });
+export const FAN_TEAM = Object.freeze({ gs: "Galatasaray", bjk: "Beşiktaş", fb: "Fenerbahçe", ts: "Trabzonspor", tr: null });
 /** Takım haritasında maç başı puan için en az maç. */
 export const MIN_GRID_MATCHES = 2;
 
@@ -297,7 +297,7 @@ export function playerProfile(model, player, now = Date.now()) {
     .sort((a, b) => compareNames(a.team, b.team));
 
   const totalPts = scored.reduce((s, x) => s + x.r.points, 0);
-  const fanTeam = FAN_TEAM[PLAYER_TEAM[player]] ?? null;
+  const fanTeam = FAN_TEAM[playerTeam(player)] ?? null;
   let fanLens = null;
   if (fanTeam) {
     const mine = scored.filter(({ m }) => m.home === fanTeam || m.away === fanTeam);

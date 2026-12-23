@@ -50,6 +50,7 @@ export function cellLabel(cell, name = cell.player) {
   if (cell.points !== null && cell.points !== undefined) parts.push(`${cell.points} puan`);
   if (cell.joker) parts.push(`joker ×${cell.mult}`);
   else if (cell.mult > 1) parts.push(`derbi ×${cell.mult}`);
+  if (cell.byAdmin) parts.push("admin girdi");
   return parts.join(", ");
 }
 
@@ -120,6 +121,9 @@ function openWeek(app, week) {
   });
 }
 
+/** Tahmini admin girdiyse küçük "A" (matris hücresi; anlamı ipucunda, lejantta ve aria-label'da). Çipte yalnız aria-label: yanındaki listede "admin" etiketi var. */
+const adminDot = (c) => (c.byAdmin ? h("i", { class: "by-admin-dot", title: "Admin girdi", "aria-hidden": "true" }, "A") : null);
+
 // ---------- Hafta matrisi ----------
 function cellEl(app, c, focus) {
   return h("span", {
@@ -127,6 +131,7 @@ function cellEl(app, c, focus) {
       c.player === focus ? "is-focus" : null],
     role: "cell", "aria-label": cellLabel(c, c.player === app.state.me ? "Sen" : c.player),
   },
+  adminDot(c),
   h("span", { class: "wm-p", "aria-hidden": "true" }, c.text),
   h("span", { class: "wm-m", "aria-hidden": "true" },
     c.mark ? h("b", { class: "wm-mark" }, c.mark) : null,
@@ -166,7 +171,8 @@ function matrixSection(app, m, focus) {
       nav(m.nav.next, 1)),
     sum ? h("p", { class: "wm-sum" }, sum) : null,
     h("p", { class: "viz-note wm-key" }, "★ tam · ✓ taraf · ✕ tutmadı · — yok (0) · altın çerçeve: joker",
-      m.rows.some((r) => r.derbyActive) ? " · altın çizgi: derbi ×2 (joker konmaz)" : ""),
+      m.rows.some((r) => r.derbyActive) ? " · altın çizgi: derbi ×2 (joker konmaz)" : "",
+      m.rows.some((r) => r.cells.some((c) => c.byAdmin)) ? " · A: admin girdi" : ""),
     h("div", { class: "wm-grid", role: "table", "aria-label": `${m.week}. hafta: maç × oyuncu tahminleri` },
       h("div", { class: "wm-row wm-head", role: "row" },
         h("span", { class: "wm-lab", role: "columnheader" }, "Maç"),

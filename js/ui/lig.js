@@ -10,7 +10,7 @@ import {
 } from "../league.js";
 import { h, crest, modal, icon, fmtKickoff } from "./dom.js";
 import { lineChart, tableView, hBars, vizBlock } from "./viz.js";
-import { closeRuleText } from "../lock.js";
+import { closeRuleText, reopenInfo } from "../lock.js";
 
 const DAY = 86400000;
 const IST = 3 * 3600000;
@@ -40,17 +40,36 @@ const istDay = (ms) => Math.floor((ms + IST) / DAY);
 /** "19:00" (İstanbul). */
 export const hhmm = (ms) => (HM ? HM.format(new Date(ms)) : new Date(ms + IST).toISOString().slice(11, 16));
 
-/** Saatin bulunma eki: 19:00'da, 20:00'de, 18:45'te (Türkçe okunuşa göre). */
-export function atSuffix(time) {
+/** Saatin okunuşundaki son sözcük: 19:00 → "dokuz", 21:30 → "otuz". */
+function lastWord(time) {
   const [hh, mm] = time.split(":").map(Number);
   const n = mm === 0 ? hh : mm;
   const ones = ["sıfır", "bir", "iki", "üç", "dört", "beş", "altı", "yedi", "sekiz", "dokuz"];
   const tens = ["sıfır", "on", "yirmi", "otuz", "kırk", "elli"];
-  const word = n % 10 ? ones[n % 10] : tens[Math.floor(n / 10)];
+  return n % 10 ? ones[n % 10] : tens[Math.floor(n / 10)];
+}
+
+/** Saatin bulunma eki: 19:00'da, 20:00'de, 18:45'te (Türkçe okunuşa göre). */
+export function atSuffix(time) {
+  const word = lastWord(time);
   const hard = /[çfhkpsşt]$/.test(word);
   const back = /[aıou][^aeıioöuü]*$/.test(word);
   return `'${hard ? "t" : "d"}${back ? "a" : "e"}`;
 }
+
+/** Saatin yönelme eki: 21:30'a, 20:00'ye, 19:45'e. */
+export function toSuffix(time) {
+  const word = lastWord(time);
+  const v = /[aıou][^aeıioöuü]*$/.test(word) ? "a" : "e";
+  return `'${/[aeıioöuü]$/.test(word) ? "y" : ""}${v}`;
+}
+
+/** "21:30'a kadar" / "Cmt 21:30'a kadar" (yeniden açılan maç; lock.reopenInfo). */
+export const untilText = (ms, now) => `${whenShort(ms, now)}${toSuffix(hhmm(ms))} kadar`;
+/** Yeniden açılan haftanın durumu (lock.reopenInfo): hepsi birlikte kapanıyorsa "22:20'ye kadar", ayrı ayrıysa "sıradaki 20:00'ye kadar". */
+export const reopenText = (re, now) => `Admin açtı · ${re.next < re.until ? "sıradaki " : ""}${untilText(re.next, now)}`;
+/** "19:00'dan beri" / "Cum 19:00'dan beri". */
+export const sinceText = (ms, now) => `${whenShort(ms, now)}${atSuffix(hhmm(ms))}n beri`;
 
 /** Kapanış anı kısa: bugünse "19:00", 6 gün içindeyse "Cum 19:00", uzaksa "15 Oca 19:00". */
 export function whenShort(ms, now) {
@@ -413,8 +432,10 @@ export function openWeekProgram(app, week, { progress = null } = {}) {
   const now = app.now();
   const p = weekProgram(app.state.model, week, now);
   const ct = closeText(p.close);
+  const re = reopenInfo(app.state.model, week, now);
   let closeLine;
-  if (ct.state === "open") {
+  if (re) closeLine = reopenText(re, now);
+  else if (ct.state === "open") {
     const at = Date.parse(p.close.at);
     const abs = whenFull(at);
     const mac = p.close.mode === "mac";
@@ -425,8 +446,8 @@ export function openWeekProgram(app, week, { progress = null } = {}) {
   // tahmin ilerlemesi (durum satırındaki ayrı çip yerine burada): "Tahminin: 5/9 · 4 eksik" / "Tahminin: 9/9 tamam"
   const prog = typeof progress === "function" ? progress() : null;
   const body = h("div", { class: "program" },
-    h("p", { class: ["pg-close", ct.state === "open" ? "is-open" : null] },
-      icon(ct.state === "closed" ? "lock" : "season", 18), h("span", null, closeLine)),
+    h("p", { class: ["pg-close", re || ct.state === "open" ? "is-open" : null] },
+      icon(re ? "unlock" : ct.state === "closed" ? "lock" : "season", 18), h("span", null, closeLine)),
     prog ? h("p", { class: ["pg-prog", prog.done === prog.total ? "is-full" : null] }, icon("check", 16),
       h("span", null, `Tahminin: ${prog.done}/${prog.total}${prog.done === prog.total ? " tamam" : ` · ${prog.total - prog.done} eksik`}`)) : null,
     p.days.map((d) => {

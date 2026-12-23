@@ -12,7 +12,7 @@ import { baseFixtures } from "../../../js/store.js";
 import { weekCloseAt, matchCloseAt, isLocked, closeRule, CLOSE_BEFORE_OPTIONS } from "../../../js/lock.js";
 import { settingsFrom } from "../../../js/store-supabase.js";
 import { seededRandom } from "../../../js/util.js";
-import { partStart, partEnd, buildTur13Update, TUR13_PARTS } from "../../build-setup.mjs";
+import { partStart, partEnd } from "../../build-setup.mjs";
 
 const H = 3600e3;
 const setRule = (db, mode, min) => db.query(
@@ -220,24 +220,6 @@ const withoutCron = (sql) => {
   return a < 0 ? sql : sql.slice(0, a) + sql.slice(b + partEnd("40_cron.sql").length);
 };
 const OLD = SKIP ? null : previousKurulum();
-
-test("build-setup tur13: KİLİT + 80_season AYARLAR bölümleri, tek işlem; diskteki update-13.sql güncel", () => {
-  const up = buildTur13Update();
-  let last = -1;
-  for (const p of TUR13_PARTS) {
-    const i = up.indexOf(partStart(p));
-    assert.ok(i > last, `${p} sırası`);
-    last = i;
-  }
-  for (const s of ["create or replace function public.close_mode", "create or replace function public.match_close_at",
-    "create or replace function public.week_close_at", "create or replace function public.admin_set_setting",
-    "app_settings_close_mode", "('close_mode', '\"hafta\"'::jsonb)"]) assert.ok(up.includes(s), s);
-  assert.ok(!up.includes("create table public."), "tablo kurulmaz");
-  assert.ok(!up.includes("create policy"), "politika değişmez (aynı fonksiyon adları)");
-  assert.match(up, /^begin;$/m);
-  assert.match(up.trimEnd(), /commit;$/);
-  assert.equal(readFileSync(join(SUPA, "update-13.sql"), "utf8"), up, "node tools/build-setup.mjs tur13 ile yeniden üret");
-});
 
 test("update-13.sql 13. işten önceki kuruluma iki kez uygulanır: veri, kilit ve kapanışlar aynı; sonra ayar çalışır", { skip: SKIP || (OLD ? false : "git geçmişi yok") }, async () => {
   const db = new PGlite();

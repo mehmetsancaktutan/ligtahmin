@@ -68,7 +68,7 @@ export const FIXTURES = Object.freeze([
 export const PLAYERS = Object.freeze(["Batuhan", "Bora", "Furkan", "Ahmet", "Rıdvan", "Emre", "Samet"]);
 export const ADMIN = "Admin";
 
-/** Oyuncu -> takım kodu (Supabase players.team ile aynı). */
+/** Oyuncu -> takım kodu (kurulum değeri; güncel takım playerTeam — admin değiştirebilir, Supabase players.team). */
 export const PLAYER_TEAM = Object.freeze({
   "Batuhan": "gs", "Bora": "gs",
   "Furkan": "bjk", "Ahmet": "bjk", "Samet": "bjk",
@@ -76,13 +76,27 @@ export const PLAYER_TEAM = Object.freeze({
   "Rıdvan": "tr",
 });
 
+/** Forma seçenekleri (SQL admin_set_team ile aynı kodlar). */
+export const TEAM_NAMES = Object.freeze({ gs: "Galatasaray", fb: "Fenerbahçe", bjk: "Beşiktaş", ts: "Trabzonspor", tr: "Milli Takım" });
+
 /** Takım kodu -> [renk1, renk2] (çapraz ikiye bölünmüş rozet). */
 export const TEAM_COLORS = Object.freeze({
+  ts: ["#7A1F3D", "#5AB0E2"],
   gs: ["#A32638", "#F2A93B"],
   bjk: ["#0a0a0a", "#ffffff"],
   fb: ["#132A6B", "#F6C500"],
   tr: ["#E30A17", "#ffffff"],
 });
+
+// 14. iş: admin'in değiştirdiği takımlar (depo yükleyince app.js yazar; yoksa kurulum değeri).
+let teamOverride = {};
+/** {oyuncu: takım kodu}; bilinmeyen oyuncu/kod atlanır. */
+export function setPlayerTeams(map) {
+  teamOverride = {};
+  for (const p of PLAYERS) if (Object.prototype.hasOwnProperty.call(TEAM_NAMES, map?.[p])) teamOverride[p] = map[p];
+}
+/** Oyuncunun güncel takım kodu. */
+export const playerTeam = (p) => teamOverride[p] ?? PLAYER_TEAM[p];
 
 const PLAYER_SET = new Set(PLAYERS);
 export const isPlayer = (name) => typeof name === "string" && PLAYER_SET.has(name);

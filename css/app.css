@@ -490,7 +490,9 @@ button.trow:hover { background: var(--surface-2); }
 .me-admin.is-active { background: rgba(224, 85, 79, 0.12); }
 
 .toast {
-  position: fixed; left: 50%; top: calc(12px + env(safe-area-inset-top)); z-index: 50; transform: translate(-50%, calc(-140% - env(safe-area-inset-top))); max-width: calc(100% - 24px);
+  /* altta, kaydet çubuğunun üstünde (üstte pencere başlığını ve menüyü örtüyordu) */
+  position: fixed; left: 50%; bottom: calc(88px + env(safe-area-inset-bottom)); z-index: 50; width: min(calc(100% - 24px), 460px); text-align: center;
+  transform: translate(-50%, calc(100% + 100px + env(safe-area-inset-bottom)));
   padding: 10px 16px; border-radius: 12px; background: var(--surface-3); color: var(--text); border: 1px solid var(--line-strong);
   font-weight: 600; font-size: 14px; box-shadow: 0 10px 30px rgba(0, 0, 0, .3); transition: transform .25s ease; pointer-events: none;
 }
@@ -1522,8 +1524,7 @@ button.lrow:hover { background: var(--surface-2); }
 /* admin: bildirim durumu */
 .push-mark { display: inline-grid; place-items: center; min-width: 20px; color: var(--faint); font-weight: 700; font-size: 15px; }
 .push-mark.is-on { color: var(--accent); }
-.push-legend { display: flex; align-items: center; gap: 2px; flex-wrap: wrap; }
-.push-legend .ico { color: var(--accent); }
+.push-legend .ico { display: inline-block; vertical-align: -2px; color: var(--accent); }
 .close-line { margin: 0 0 4px; font-size: 15px; }
 
 /* gol krallığı */
@@ -1778,3 +1779,79 @@ button.hx-row:hover .hx-wk { color: var(--text); }
 .close-warn[hidden] { display: none; }
 /* 13. iş: maç kipinde açık kartın kapanışı (predict.js matchCloseNote) */
 .match-close { font-size: 12.5px; font-weight: 600; color: var(--muted); white-space: nowrap; }
+
+/* ---------- 14. iş: admin yetkileri (ui/admin-tools.js) ---------- */
+/* Hafta kontrolü: durum satırı + büyük düğmeler (dar ekranda ilk düğme tam satır) */
+.panel-ctl { margin: 0 0 10px; }
+.panel-ctl.is-reopened { border-color: rgba(240, 195, 65, 0.7); }
+.ctl-status { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; font-weight: 700; font-size: 16.5px; line-height: 1.25; font-variant-numeric: tabular-nums; }
+.ctl-status .ico { flex: 0 0 auto; color: var(--muted); }
+.is-reopened .ctl-status .ico { color: var(--accent); }
+.ctl-btns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.ctl-btn { min-height: 48px; padding: 0 8px; justify-content: center; gap: 7px; }
+.ctl-btns > :first-child:nth-last-child(odd) { grid-column: 1 / -1; }
+/* maç kartında kilit düğmesi ve saat kalemi: görünüş küçük, dokunma 44 px (meta satırını büyütmez) */
+.lock-btn { position: relative; width: 44px; height: 44px; margin: -10px -8px -8px 2px; padding: 0; display: inline-grid; place-items: center; border: 0; border-radius: 999px; background: transparent; }
+.lock-btn::before { content: ""; position: absolute; inset: 5px; border-radius: 999px; border: 1px solid var(--line-strong); background: var(--surface-3); }
+.lock-btn .ico { position: relative; }
+.lock-btn.is-reopen::before { border-color: var(--accent); }
+.lock-btn .ico, .match-mine .lock-btn .ico { color: var(--muted); }
+.match-mine .lock-btn.is-reopen .ico { color: var(--accent); }
+.meta-ico { position: relative; display: inline-grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 0; background: transparent; color: var(--muted); flex: 0 0 auto; }
+.meta-ico::after { content: ""; position: absolute; inset: -11px; }
+.input[hidden], .seg-ctl[hidden] { display: none; }
+.reopen .set-row { border-top: 0; padding: 0; }
+.reopen .input { flex: none; width: 100%; }
+.btn-small { min-width: 44px; }
+.btn-ico { width: 44px; padding: 0; justify-content: center; }
+.invite-btns { grid-area: btn; display: flex; gap: 6px; }
+.kit-list { display: grid; gap: 6px; }
+/* admin girdi: listede küçük etiket, matriste köşede "A" (lejantta açıklanır) */
+.by-admin {
+  display: inline-block; margin-left: 5px; padding: 0 5px; border-radius: 999px; border: 1px solid var(--line-strong);
+  color: var(--muted); font-family: var(--font-body); font-size: 11.5px; font-weight: 600; line-height: 1.45; vertical-align: 1px;
+}
+.wm-c { position: relative; }
+.by-admin-dot { position: absolute; top: 1px; right: 1px; font-style: normal; font-family: var(--font-body); font-size: 9px; font-weight: 700; line-height: 1; color: var(--muted); }
+/* Tahmin düzelt */
+.fix-week { display: grid; grid-template-columns: 44px minmax(0, 1fr) 44px; align-items: center; margin-bottom: 8px; }
+.fix-week-n { text-align: center; font-family: var(--font-display); font-weight: 800; font-size: 20px; letter-spacing: .02em; }
+.fix-who { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.fix-who .pchip { padding: 0 11px; gap: 6px; font-size: 14.5px; }
+.match-fix { background: var(--surface-2); box-shadow: none; }
+.input-week { width: 128px; }
+@media (max-width: 340px) {
+  /* pencere içinde yer dar: arma yerine takım adı tam sığsın */
+  .match-fix { padding: 10px 8px; }
+  .match-fix .crest { display: none; }
+  .match-fix .mrow { grid-template-columns: minmax(0, 1fr) auto; }
+}
+.fix-bar {
+  position: sticky; bottom: -16px; z-index: 2; display: flex; align-items: center; gap: 8px; margin: 10px -16px -16px; padding: 10px 16px calc(12px);
+  background: var(--surface); border-top: 1px solid var(--line-strong);
+}
+.fix-info { flex: 1 1 auto; min-width: 0; font-size: 14px; font-weight: 600; color: var(--muted); }
+.fix-info.is-warn { color: var(--outcome); }
+.log-detail { grid-column: 1 / -1; font-size: 13.5px; color: var(--muted); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.log-admin .log-match { min-width: 0; overflow-wrap: anywhere; }
+/* durum satırında uzun kapanış metni iki satıra iner ("Ben" düğmesi ekrandan taşmaz) */
+.wk-status > .chip-reopen, .wk-status > .chip-locked { flex: 0 1 auto; }
+.switch-hint.is-warn { color: var(--outcome); font-weight: 600; }
+.res-title { margin: 16px 2px 10px; }
+.res-title .panel-sub { display: block; line-height: 1.35; }
+.fix-bar .btn { flex: 0 0 auto; white-space: nowrap; }
+.closed-row { align-items: center; justify-content: space-between; }
+/* Tahmin düzelt: altın çerçeve yalnız joker kartında; değişen kart etiketle belli olur */
+.match-fix.is-edit:not(.is-joker) { border-color: var(--line-strong); }
+.tag-changed { margin-left: 6px; color: var(--accent); border-color: var(--accent); }
+.tag-changed[hidden] { display: none; }
+@media (max-width: 340px) {
+  /* 7 oyuncu çipi: forma yerine ad tam sığsın */
+  .mp-who .pbadge { display: none; }
+  /* katlı kart başlığı: açıklama başlığın yanında bölünmesin, alt satıra insin */
+  .panel-fold > summary { position: relative; flex-wrap: wrap; padding-right: 20px; row-gap: 0; }
+  .panel-fold > summary::after { position: absolute; right: 2px; top: 50%; margin-top: -6px; }
+  .panel-fold[open] > summary::after { margin-top: -2px; }
+  /* 6 dakika seçeneği 44 px'ten dar kalıyordu: iki satır */
+  .seg-ctl.seg-6 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}

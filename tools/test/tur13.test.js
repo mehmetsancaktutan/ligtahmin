@@ -73,15 +73,17 @@ test("mac kipi × dakikalar: her maç kendi saatinden N dk önce kapanır; hafta
   }
 });
 
-test("mac kipi: tentatif maç kendi gününden 2 gün önce 19:00; son saat daha erkense o (tentatifin yerine); kesin maç kendi saatinde", () => {
+test("mac kipi: tentatif maç kendi gününden 2 gün önce 19:00; 14. iş: son saat varsa kapanış o, kesin maç en geç kendi başlama saatinde", () => {
   const m = model({ closeMode: "mac", closeBeforeMin: 30 });
   m.fixtures[17][6].tentative = true;                 // Pazartesi tentatif
   assert.equal(matchCloseAt(m, 17, 6), tentativeCloseMs(KO[6]));
   assert.equal(matchCloseAt(m, 17, 7), KO[7] - 30 * MIN, "aynı gün kesin maç kendi kuralında");
   m.deadlines[17] = new Date(T0 + 30 * H).toISOString();   // Pazar 01:00 TSİ son saat
   assert.equal(matchCloseAt(m, 17, 6), T0 + 30 * H, "son saat tentatif tahmini yerine");
-  assert.equal(matchCloseAt(m, 17, 0), T0 - 30 * MIN, "son saatten önceki maç kendi kuralında");
+  assert.equal(matchCloseAt(m, 17, 0), T0, "son saatten önce başlayan maç kendi başlama saatinde (dakika kuralı değil)");
   assert.equal(matchCloseAt(m, 17, 8), T0 + 30 * H, "son saatten sonraki maç son saatte");
+  m.fixtures[17][2].status = "PST";
+  assert.equal(matchCloseAt(m, 17, 2), T0 + 30 * H, "ertelenen maç son saatte");
 });
 
 test("mac kipi: ertelenen ve saatsiz maç haftanın saatli maçlarının EN GEÇ kapanışında kilitlenir (yeniden açılmaz)", () => {

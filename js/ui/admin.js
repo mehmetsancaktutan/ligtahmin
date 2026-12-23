@@ -2,8 +2,10 @@
 // eski veriyi aktar, eski biçimde indir (demoda ayrıca yedeği aç, demoyu sıfırla).
 // 5. tur: yedek hatırlatması (7 günde bir; son "Eski biçimde indir" zamanı localStorage'da), sonuç uyarıları (gecikti /
 // otomatik takip bitti), sonuç kaydı (son 20), sezon ayarları (kilit, düşen sayısı) ve sezon tahmini cevapları.
-// 6. tur: "Haftanın kapanışı" (13. işten sonra kart adı "Bu haftaya son saat"; lock.weekCloseInfo: ilk maçtan 1 saat önce; son saatle öne alınır), Oyuncular'da her
+// 6. tur: "Bu haftaya son saat" kartı, Oyuncular'da her
 // oyuncunun bildirim durumu (store.pushStatus → admin_push_status; adres dönmez, yalnız var/yok).
+// 14. iş: admin'e geniş yetki — en üstte "Hafta kontrolü" (Kilidi aç · Şimdi kapat · Tahmin düzelt), kartta kilit ve saat düğmeleri,
+// oyuncuda forma/bağlantı, "Son işlemler" (hepsi ui/admin-tools.js); son saat kapanışın kendisidir.
 // 13. iş: "Tahmin kapanışı" kartı — kip (Haftanın ilk maçına göre · Her maç ayrı) + dakika (0/15/30/60/120/180) + tek satır
 // önizleme (seçili hafta); Kaydet ile app_settings close_mode / close_before_min (admin_set_setting; geriye dönük kilit açmaz).
 // Açık maçı hemen kapatacak değişiklikte kart "Kaydedince N maç hemen kapanır" der, Kaydet onay ister (closeImpact).
@@ -13,14 +15,17 @@ import { isoToIstanbulInput, istanbulInputToIso, formatIstanbul } from "../util.
 import { h, scoreControl, sourceTag, fmtScore } from "./dom.js";
 import { weekHeader, matchMeta, teamRows, scoreCell } from "./predict.js";
 import {
-  isLocked, seasonLockAt, seasonLocked, weekCloseInfo, closeRule, closeRuleText, closeRuleShort, stampLocks, matchCloseAt,
+  isLocked, seasonLockAt, seasonLocked, weekCloseInfo, reopenInfo, closeRule, closeRuleText, closeRuleShort, stampLocks, matchCloseAt,
   CLOSE_BEFORE_OPTIONS, beforeText,
 } from "../lock.js";
-import { isComplete, relegationCount } from "../scoring.js";
+import { isComplete, relegationCount, rulesFromWeek, RULES_OFF } from "../scoring.js";
+import {
+  hasAdminTools, weekControlCard, lockButton, openReopen, matchEditTools, openPlayerEdit, adminLogPanel,
+} from "./admin-tools.js";
 import { playerBadge, toast, icon, modal } from "./dom.js";
 import { inviteShareText, backupStatus, cloneFull } from "../store.js";
 import { openSeasonPicker, lockText } from "./season.js";
-import { whenShort, whenFull, atSuffix, hhmm, closeCountdown } from "./lig.js";
+import { whenShort, whenFull, atSuffix, hhmm } from "./lig.js";
 
 /** İçe aktarma raporu (örnek veri ya da açılan yedek). */
 export function reportView(report) {
@@ -93,6 +98,8 @@ function resultCard(app, week, idx, editable) {
   const meta = matchMeta(app, week, idx, isLocked(model, week, idx, app.now()), isComplete(saved) ? saved : null);
   const src = saved ? sourceTag(model.resultSource?.[week]?.[idx]) : null;
   if (src) meta.querySelector(".match-when").append(src);
+  const tools = hasAdminTools(app);
+  if (tools) meta.querySelector(".match-when").append(...matchEditTools(app, week, idx).filter(Boolean));
   card.append(meta);
   if (editable) {
     const e = app.draftEntry(idx) || { home: null, away: null };
@@ -101,7 +108,7 @@ function resultCard(app, week, idx, editable) {
       type: "button", class: "meta-btn",
       onclick: () => { app.clearDraftMatch(idx); app.render(); },
     }, "Temizle");
-    meta.append(h("span", { class: "match-mine" }, clearBtn));
+    meta.append(h("span", { class: "match-mine" }, clearBtn, tools ? lockButton(app, week, idx) : null));
     const refresh = () => {
       const cur = app.draftEntry(idx);
       const half = cur && (cur.home === null) !== (cur.away === null);
@@ -122,56 +129,43 @@ function resultCard(app, week, idx, editable) {
   return card;
 }
 
-/** Kapanış anının tam yazımı: "18 Ara Cum 19:00". */
-const closeFull = (iso) => formatIstanbul(iso);
-const SOURCE_TEXT = {
-  tentative: "saatler kesin değil: ilk günden 2 gün önce 19:00",
-  deadline: "senin koyduğun son saat",
-  stamp: "kilit damgası",
-};
-/** Kapanış kaynağının metni ("kickoff" ayara göre: "ilk maçtan 1 saat önce" / "her maç 30 dk önce"). */
-const sourceText = (model, source) => (source === "kickoff" ? closeRuleShort(model) : SOURCE_TEXT[source] || "");
-
 /**
- * Haftanın kapanışı (6. tur): kural ilk maçtan 1 saat önce (13. iş: Tahmin kapanışı kartındaki ayara göre); admin son saatle
- * öne alabilir (kickoff kuralından geç olamaz; saatler kesin değilse son saat tahminin yerine geçer). Kapanış kaynağı tek satırda.
+ * Bu haftaya son saat (14. iş): admin'in koyduğu saat kapanışın kendisidir — kuraldan erken ya da geç; başlayan maç yine kendi
+ * saatinde kapanır. Kapanmış haftada son saat kilidi açmaz (Hafta kontrolü > Kilidi aç). Hesaplanan kapanış en üstteki kartta.
  */
 function deadlinePanel(app, week) {
   const model = app.state.model;
   const iso = model.deadlines[week] || null;
   const now = app.now();
   const info = weekCloseInfo(model, week, now);
-  const at = info.at ? Date.parse(info.at) : null;
+  const reopened = !!reopenInfo(model, week, now);
   const input = h("input", {
     type: "datetime-local", class: "input", value: iso ? isoToIstanbulInput(iso) : "",
     "aria-label": "Son saat (İstanbul)", disabled: app.readOnly(),
   });
-  const mac = info.mode === "mac";
-  // başlık "Bu haftaya son saat": özet admin'in koyduğu son saat (hesaplanan kapanış gövdedeki satırda)
   const summary = iso ? ` · ${whenShort(Date.parse(iso), now)}` : " · yok";
   const rule = closeRuleText(model).replace(/\.$/, "");
-  return h("details", { class: "panel panel-fold", open: !!iso || info.tentative },
+  return h("details", { class: "panel panel-fold", open: !!iso || (info.tentative && !info.closed) },
     h("summary", { class: "panel-title" }, "Bu haftaya son saat", h("span", { class: "panel-sub" }, summary)),
-    at !== null
-      ? h("p", { class: "close-line" }, h("b", null, closeFull(info.at)), h("span", { class: "fine" }, ` · ${sourceText(model, info.source)}`),
-        !info.closed ? h("span", { class: "fine" }, ` · ${mac ? "sıradaki maça " : ""}${closeCountdown(at - now)} kaldı`) : null)
-      : h("p", { class: "fine" }, "Maç saatleri yok: kapanış için son saat koy."),
-    h("p", { class: "fine" }, `Kural: ${rule.charAt(0).toLocaleLowerCase("tr")}${rule.slice(1)}${at !== null && !mac ? ` (${hhmm(at)})` : ""}. Öne almak için son saat koy.`),
-    h("div", { class: "row-wrap" },
-      input,
-      h("button", {
-        type: "button", class: "btn btn-primary", disabled: app.readOnly(),
-        onclick: () => {
-          const v = istanbulInputToIso(input.value);
-          if (!v) { input.focus(); return; }
-          app.setDeadline(week, v);
-        },
-      }, "Kaydet"),
-      h("button", {
-        type: "button", class: "btn btn-ghost", disabled: app.readOnly() || !iso,
-        onclick: () => app.setDeadline(week, null),
-      }, "Kaldır")),
-    iso ? h("p", { class: "fine" }, `Son saat: ${formatIstanbul(iso)}${info.source !== "deadline" ? " · ilk maç daha erken, o geçerli" : ""}`) : null);
+    // kapalı haftada son saat işe yaramaz: alan ve Kaydet yerine doğrudan Kilidi aç
+    info.closed ? h("div", { class: "row-wrap closed-row" },
+      h("span", { class: "set-k" }, reopened ? "Admin açtı" : "Hafta kapalı"),
+      hasAdminTools(app) ? h("button", { type: "button", class: "btn", onclick: () => openReopen(app, week) }, icon("unlock", 18), reopened ? "Süreyi değiştir" : "Kilidi aç") : null) : [
+      h("p", { class: "fine" }, `Tahminler tam bu saatte kapanır, kuraldan erken de olur geç de. Başlayan maç kendi saatinde kapanır.${iso ? "" : ` Son saat yokken: ${rule.charAt(0).toLocaleLowerCase("tr")}${rule.slice(1)}.`}`),
+      h("div", { class: "row-wrap" },
+        input,
+        h("button", {
+          type: "button", class: "btn btn-primary", disabled: app.readOnly(),
+          onclick: () => {
+            const v = istanbulInputToIso(input.value);
+            if (!v) { input.focus(); return; }
+            app.setDeadline(week, v);
+          },
+        }, "Kaydet"),
+        h("button", {
+          type: "button", class: "btn btn-ghost", disabled: app.readOnly() || !iso,
+          onclick: () => app.setDeadline(week, null),
+        }, "Kaldır"))]);
 }
 
 // ---------- 13. iş: tahmin kapanışı ayarı ----------
@@ -211,7 +205,8 @@ export const closeImpactText = (n) => (n > 0 ? `Kaydedince ${n} maç hemen kapan
  */
 export function closePreviewText(model, week, now) {
   const at = (ms) => `${whenFull(ms)}${atSuffix(hhmm(ms))}`;
-  if (closeRule(model).mode === "mac") {
+  const info = weekCloseInfo(model, week, now);
+  if (closeRule(model).mode === "mac" || info.mode === "mac") {   // "mac" kipi ya da geç son saat: maçlar ayrı kapanır
     let first = null, last = null, open = 0;
     for (let i = 0; i < MATCHES_PER_WEEK; i++) {
       if (isLocked(model, week, i, now)) continue;
@@ -226,7 +221,6 @@ export function closePreviewText(model, week, now) {
     if (first === last) return `${week}. hafta: kalan maç ${at(first)} kapanır`;
     return `${week}. hafta: maçlar ${whenFull(first)} ile ${whenFull(last)} arasında tek tek kapanır`;
   }
-  const info = weekCloseInfo(model, week, now);
   if (info.at === null) return `${week}. hafta: maç saatleri belli değil`;
   const t = Date.parse(info.at);
   if (info.closed) return `${week}. hafta: tahminler kapandı · ${whenFull(t)}`;
@@ -367,7 +361,7 @@ function conflictsPanel(app) {
               e.currentTarget.disabled = true;
               await app.acceptApi(w, i);
             },
-          }, "API'yi kabul et")));
+          }, "Otomatik skoru kullan")));
     }));
   });
 }
@@ -450,6 +444,21 @@ function pushMark(p) {
     on ? icon("bell", 16) : h("span", { "aria-hidden": "true" }, "—"));
 }
 
+/** Davet kodu + "Kopyala" + hazır metin (kod üretilince ve bağlantı koparılınca aynı kutu). */
+function codeBox(label, code) {
+  const msg = inviteShareText(siteUrl(), code);
+  const share = h("textarea", { class: "input invite-share", readonly: true, rows: "3", "aria-label": `${label} için davet metni` });
+  share.value = msg;
+  return [
+    h("b", { class: "invite-code" }, code),
+    h("button", {
+      type: "button", class: "btn btn-primary btn-small",
+      onclick: async () => toast(await copyText(msg, share) ? "Kopyalandı" : "Kopyalanamadı — metni seçip kopyala", "info"),
+    }, "Kopyala"),
+    share,
+  ];
+}
+
 function inviteRow(app, r, push = null) {
   const label = r.admin ? "Admin" : r.player;
   const [kind, text] = inviteState(r);
@@ -459,26 +468,19 @@ function inviteRow(app, r, push = null) {
   }, text);
   const out = h("div", { class: "invite-out" });
   out.hidden = true;
+  const showCode = (code) => {
+    out.replaceChildren(...codeBox(label, code));
+    out.hidden = false;
+    state.className = "tag invite-state invite-state-pending";
+    state.textContent = r.linked ? "Yeni kod bekliyor" : "Davet bekliyor";
+    btn.textContent = "Yeni kod üret";
+  };
   const btn = h("button", {
     type: "button", class: "btn btn-small",
     onclick: async () => {
       btn.disabled = true;
       try {
-        const code = await app.state.store.createInvite(r.admin ? { admin: true } : { player: r.player });
-        const msg = inviteShareText(siteUrl(), code);
-        const share = h("textarea", { class: "input invite-share", readonly: true, rows: "3", "aria-label": `${label} için davet metni` });
-        share.value = msg;
-        out.replaceChildren(
-          h("b", { class: "invite-code" }, code),
-          h("button", {
-            type: "button", class: "btn btn-primary btn-small",
-            onclick: async () => toast(await copyText(msg, share) ? "Kopyalandı" : "Kopyalanamadı — metni seçip kopyala", "info"),
-          }, "Kopyala"),
-          share);
-        out.hidden = false;
-        state.className = "tag invite-state invite-state-pending";
-        state.textContent = r.linked ? "Yeni kod bekliyor" : "Davet bekliyor";
-        btn.textContent = "Yeni kod üret";
+        showCode(await app.state.store.createInvite(r.admin ? { admin: true } : { player: r.player }));
       } catch (err) {
         toast(`Kod üretilemedi: ${err?.message || "bilinmeyen hata"}`, "error");
       } finally {
@@ -486,9 +488,17 @@ function inviteRow(app, r, push = null) {
       }
     },
   }, "Davet kodu üret");
+  // 14. iş: forma + hesap bağlantısını koparma (kopunca satır yeniden çizilir; yeni kod ayrı pencerede)
+  const edit = !r.admin && hasAdminTools(app) ? h("button", {
+    type: "button", class: "btn btn-small btn-ico", "aria-label": `${label}: forma ve hesap`, title: "Forma ve hesap",
+    onclick: () => openPlayerEdit(app, r.player, {
+      linked: r.linked,
+      onCode: (code) => modal({ title: `${label} · yeni kod`, body: h("div", { class: "invite-out" }, codeBox(label, code)) }),
+    }),
+  }, icon("edit", 18)) : null;
   return h("li", { class: "invite-row" },
     h("span", { class: "invite-who" }, r.admin ? null : playerBadge(r.player, "sm"), h("span", null, label), pushMark(push)),
-    state, btn, out);
+    state, h("span", { class: "invite-btns" }, btn, edit), out);
 }
 
 function playersPanel(app) {
@@ -604,10 +614,29 @@ function seasonPanel(app) {
   const lockInput = h("input", { type: "datetime-local", class: "input", value: isoToIstanbulInput(lockIso), "aria-label": "Sezon tahmini kilidi (İstanbul)", disabled: app.readOnly() });
   const relInput = h("select", { class: "input input-narrow", "aria-label": "Düşen takım sayısı", disabled: app.readOnly() },
     [1, 2, 3, 4, 5, 6].map((n) => h("option", { value: String(n), selected: n === relegationCount(model) }, String(n))));
+  // 14. iş: kural haftası (rules_from_week) Admin'de görünür; değişiklik puanları geriye dönük etkilediği için sorar
+  const rules = rulesFromWeek(model);
+  const rulesInput = h("select", { class: "input input-narrow input-week", "aria-label": "Joker ve derbinin başladığı hafta", disabled: app.readOnly() },
+    Array.from({ length: WEEKS }, (_, i) => i + 1).map((n) => h("option", { value: String(n), selected: n === rules }, `${n}. hafta`)),
+    h("option", { value: String(RULES_OFF), selected: rules === RULES_OFF }, "Kapalı"));
+  const saveRules = async () => {
+    const v = Number(rulesInput.value);
+    if (v === rules) return;
+    const ok = await modal({
+      title: "Puanlar değişebilir",
+      body: h("p", null, `Joker ve derbi ×2 ${v === RULES_OFF ? "kapanır" : `${v}. haftadan başlar`}. Oynanmış haftaların puanı da buna göre yeniden hesaplanır.`),
+      buttons: [{ label: "Kaydet", value: true, kind: "primary" }, { label: "Vazgeç", value: null, kind: "ghost" }],
+    });
+    if (ok) app.setSetting("rules_from_week", v);
+  };
   const answers = model.seasonAnswers || {};
   const label = { champion: "Şampiyon", top4: "İlk 4", relegated: "Düşenler" };
   return h("details", { class: "panel panel-fold" },
     h("summary", { class: "panel-title" }, "Sezon ayarları", h("span", { class: "panel-sub" }, ` · kilit ${lockText(model)}`)),
+    h("div", { class: "set-row" },
+      h("span", { class: "set-k" }, "Joker ve derbi ×2 hangi haftadan"),
+      h("div", { class: "row-wrap" }, rulesInput,
+        h("button", { type: "button", class: "btn btn-small", disabled: app.readOnly(), onclick: () => saveRules() }, "Kaydet"))),
     h("div", { class: "set-row" },
       h("span", { class: "set-k" }, "Sezon tahmini kilidi"),
       h("div", { class: "row-wrap" }, lockInput,
@@ -641,25 +670,28 @@ export function renderAdmin(app) {
 
   const view = h("div", { class: "view view-admin" });
   view.append(alertsPanel(app));
-  // resmi skor notu: durum satırında kısa ipucu (ayrı kırmızı kutu değil)
-  view.append(app.weekPicker(), weekHeader(app, {
-    compact: true,
-    extra: [editable ? h("span", { class: "chip chip-muted", title: "Buraya girilen skor resmidir; otomatik skoru ezer." }, "Resmi skor") : null],
-  }));
+  const tools = hasAdminTools(app);
+  view.append(app.weekPicker());
+  if (tools) view.append(weekControlCard(app, week));
+  // kapanış bilgisi Hafta kontrolü kartında; satırda yalnız "3/9 sonuç" / "Kesinleşti" kalır (sonuç yoksa boş satır çizilmez)
+  if (!tools || Object.keys(state.model.results[week] || {}).length) view.append(weekHeader(app, { compact: true, hideLock: tools }));
   const fx = state.model.fixtures?.[week] || {};
   // saati kesin olmayan maç (yer tutucu ya da bilinmiyor); uzak haftalarda (10 günden ileri) uyarı yok
   const soon = (iso) => Date.parse(iso) - app.now() < 10 * 86400000;
   const unsure = Object.values(fx).filter((f) => f && (!f.kickoff || (f.tentative && soon(f.kickoff)))).length;
   if (unsure && !state.model.deadlines[week]) {
     view.append(h("p", { class: "note note-warn" },
-      `${unsure} maçın saati kesin değil. Kapanış aşağıda tahmini; istersen son saat koy.`));
+      `${unsure} maçın saati kesin değil, kapanış tahmini. İstersen aşağıdan son saat koy.`));
   }
   const list = h("div", { class: "matches" });
   for (let i = 0; i < MATCHES_PER_WEEK; i++) list.append(resultCard(app, week, i, editable));
-  view.append(h("h2", { class: "visually-hidden" }, "Gerçek skorlar"), list);
+  // buradaki −/+ tahmin değil gerçek skor: karışmasın diye başlık söyler
+  view.append(h("h2", { class: "panel-title res-title" }, "Maç sonuçları",
+    h("span", { class: "panel-sub" }, tools ? "Buraya gerçek skor yazılır. Tahmin için: Tahmin düzelt" : "Gerçek skor")), list);
   view.append(deadlinePanel(app, week));
   const cp = closePanel(app, week);
   if (cp) view.append(cp);
+  if (tools) view.append(adminLogPanel(app));
   if (state.store.mode !== "yedek") view.append(conflictsPanel(app), syncPanel(app));
   const lp = logPanel(app);
   if (lp) view.append(lp);

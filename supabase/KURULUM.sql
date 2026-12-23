@@ -10,7 +10,7 @@ begin;
 -- ======== BAŞLA 00_schema.sql ========
 -- 00_schema.sql — Süper Lig Tahmin, Supabase şeması (tablolar, kilit, erişim kuralları, puan görünümleri).
 -- Sıra: 00_schema → 10_seed → 20_sync → 30_push → 40_cron → 50_admin → 60_invite → 70_game → 70_reactions → 80_season
---       → 85_goals → 85_goals_seed
+--       → 85_goals → 85_goals_seed → 90_admin
 -- (tools/build-setup.mjs hepsini KURULUM.sql'de birleştirir).
 --
 -- Kurallar:
@@ -18,11 +18,13 @@ begin;
 --   * 6. tur — haftalık kilit (tek tanım: public.week_close_at + public.match_close_at + public.match_locked; ön yüzde js/lock.js, bildirimde
 --     functions/bildirim/logic.ts aynı kuralı uygular): haftanın kapanış anı = ertelenmemiş/iptal olmamış maçlarının en erken
 --     kesin kickoff'u − 1 saat; saati kesin olmayan maç varsa bununla (ilk tentatif maçın İstanbul günü − 2 gün, 19:00)
---     değerinin erkeni; admin son saat (weeks.deadline) koyduysa tentatif tahmin yerine o (kesin kickoff − 1 saatten geç
---     olamaz). Maç kilitli ⇔ hafta kapandı VEYA o maçın sonucu girildi VEYA daha önce kilitlenmişti (fixtures.locked_at:
+--     değerinin erkeni. Maç kilitli ⇔ hafta kapandı VEYA o maçın sonucu girildi VEYA daha önce kilitlenmişti (fixtures.locked_at:
 --     kapanışta haftanın bütün maçlarına basılır; erteleme, son saatin uzatılması ya da sonucun silinmesi kilidi açmaz).
 --   * 13. iş: admin kapanışı ayarlar (app_settings close_mode 'hafta'|'mac', close_before_min 0/15/30/60/120/180; KİLİT bölümü).
 --     Varsayılan ('hafta', 60) yukarıdaki kuraldır; 'mac' kipinde her maç kendi saatine göre ayrı kapanır.
+--   * 14. iş: admin'in koyduğu son saat (weeks.deadline) kapanışın KENDİSİDİR (kuraldan erken ya da geç; başlamış maç yine maç
+--     saatinde kilitlenir). Admin kapanmış maçı yazmaya yeniden açabilir (fixtures.reopen_until, public.match_writable; RPC'ler
+--     90_admin.sql): yalnız YAZMA açılır; match_locked, damga ve okuma kuralları değişmez.
 --   * Başkalarının tahmini hafta kapanana kadar görünmez ('mac' kipinde o maç kilitlenene kadar; admin hepsini görür).
 --   * Sonucu ve haftanın son saatini yalnız admin girer; otomatik sonuçlar (source='api') sunucuda yazılır.
 --     Elle girilen sonuç (source='admin') otomatik sonuçla asla ezilmez.
@@ -57,7 +59,7 @@ create table public.admins (
 
 create table public.weeks (
   week     smallint primary key check (week between 1 and 34),
-  deadline timestamptz                           -- boşsa maçlar başlama saatinde / sonuç girilince kilitlenir
+  deadline timestamptz                           -- admin'in koyduğu kapanış; boşsa kapanış kuraldan (KİLİT bölümü)
 );
 
 create table public.fixtures (
@@ -133,7 +135,7 @@ create table public.app_secrets (
   value text not null
 );
 
--- Gönderilmiş bildirimlerin tekrar anahtarı (hatirlat:<user>:<hafta>:<24|2|son>, sonuc:<hafta>, program:<hafta>). Politika yok.
+-- Gönderilmiş bildirimlerin tekrar anahtarı (hatirlat:<user>:<hafta>:<24|2|son|acik:gün>, sonuc:<hafta>, program:<hafta>). Politika yok.
 create table public.notifications_sent (
   key     text primary key,
   sent_at timestamptz not null default now()
@@ -197,12 +199,23 @@ language sql stable security definer set search_path = '' as $$
   select p.id from public.players p where p.user_id = auth.uid();
 $$;
 
--- ======== KİLİT (6. tur; yeniden çalıştırılabilir — tools/build-setup.mjs "tur7" ve "tur13" güncellemeleri bu bölümü alır) ========
+-- ======== KİLİT (6. tur; yeniden çalıştırılabilir — tools/build-setup.mjs "tur7" ve "tur14" güncellemeleri bu bölümü alır) ========
+-- 14. iş sütunları (var olan kurulumda da eklenir; yazma yalnız admin RPC'leri, 90_admin.sql):
+--   reopen_until  admin'in yeniden açtığı maç bu ana kadar yazılabilir (null = açılmadı); kilit ve görünürlük değişmez
+--   reopen_started  açılış başlamış maçları da kapsıyor ("Başlamış maçları da aç"); false iken maç başlayınca ya da sonucu
+--                   gelince açılış kendiliğinden biter (saat sonradan değişse de: private.match_started o anki değere bakar)
+--   manual        saat/durum elle girildi: otomatik senkron (20_sync.sql) ezmez, skoru almaya devam eder
+--   auto_state    manual iken otomatiğin son saat/durumu {kickoff, tentative, status}; "otomatiğe dön" bunu geri yazar
+alter table public.fixtures add column if not exists reopen_until timestamptz;
+alter table public.fixtures add column if not exists reopen_started boolean not null default false;
+alter table public.fixtures add column if not exists manual boolean not null default false;
+alter table public.fixtures add column if not exists auto_state jsonb;
+
 -- 13. iş — kapanış ayarı (app_settings; yazma yalnız admin_set_setting, 80_season.sql):
 --   close_mode        'hafta' (varsayılan): haftanın bütün maçları birlikte kapanır (aşağıdaki 6. tur kuralı)
 --                     'mac': her maç kendi saatine göre ayrı kapanır (private.match_close_mac)
 --   close_before_min  0 | 15 | 30 | 60 (varsayılan) | 120 | 180: "kesin kickoff − 1 saat" adayının süresi. Tentatif kural ve
---                     admin son saati iki kipte de aynı. js/lock.js closeRule ve bildirim logic.ts closeRule ile aynı.
+--                     admin son saati iki kipte de aynı (14. iş: son saat varsa bu iki ayarın yerine geçer). js/lock.js closeRule ve bildirim logic.ts closeRule ile aynı.
 --   Ayar okuyucular plpgsql: app_settings 70_game.sql'de kurulur (gövde kurulumda değil çağrıda çözülür); ayar yoksa ya da
 --   bozuksa varsayılan. Ayar değişikliği geriye dönük kilit açmaz (admin_set_setting önce private.stamp_locks çağırır).
 create or replace function public.close_mode() returns text
@@ -231,10 +244,10 @@ end $$;
 --   kesin: ertelenmemiş (PST/CANC/Match Postponed/Match Cancelled değil) ve kesin saatli maçların en erken kickoff'u
 --          − close_before (varsayılan 1 saat)
 --   tentatif: kesin olmayan saatli maçların en erken kickoff'unun İstanbul günü − 2 gün, 19:00 İstanbul (yalnız son saat yoksa)
---   son saat: weeks.deadline
+--   son saat: weeks.deadline — varsa kesin/tentatif adayın YERİNE geçer (14. iş; erken ya da geç)
 --   damga: haftanın 9 maçının hepsi locked_at'liyse en erken damga (kapanmış hafta, ilk maç sonradan ertelense de kapalı kalır;
 --          js/lock.js "stamp" adayı, bildirim logic.ts weekCloseMs ile aynı)
---   kapanış = least(kesin, tentatif, son saat, damga). İstanbul sabit UTC+3 (2016'dan beri).
+--   kapanış = least(son saat ya da least(kesin, tentatif), damga). İstanbul sabit UTC+3 (2016'dan beri).
 create or replace function private.week_close_hafta(w smallint) returns timestamptz
 language sql stable security definer set search_path = '' as $$
   with f as (
@@ -246,20 +259,21 @@ language sql stable security definer set search_path = '' as $$
     select wk.deadline from public.weeks wk where wk.week = w
   )
   select least(
-    (select min(f.kickoff) from f where not f.t) - public.close_before(),
-    (select d.deadline from d),
-    case when (select d.deadline from d) is null then
-      (select (((min(f.kickoff) at time zone 'UTC') + interval '3 hours')::date - 2)::timestamp
-              + interval '16 hours'   -- 19:00 İstanbul = 16:00 UTC
-         from f where f.t) at time zone 'UTC'
-    end,
+    coalesce(
+      (select d.deadline from d),
+      least(
+        (select min(f.kickoff) from f where not f.t) - public.close_before(),
+        (select (((min(f.kickoff) at time zone 'UTC') + interval '3 hours')::date - 2)::timestamp
+                + interval '16 hours'   -- 19:00 İstanbul = 16:00 UTC
+           from f where f.t) at time zone 'UTC')),
     (select min(g.locked_at) from public.fixtures g where g.week = w having count(g.locked_at) >= 9));
 $$;
 
 -- "mac" kipinde maçın kapanış anı (js/lock.js matchClosesMac ile aynı):
---   kendi adayı: kesin kickoff − close_before · tentatifse (son saat yoksa) o maçın İstanbul günü − 2 gün, 19:00
+--   kendi adayı: kesin kickoff − close_before · tentatifse o maçın İstanbul günü − 2 gün, 19:00
+--   son saat varsa (14. iş): aday = son saat, ama kesin saatli maç en geç kendi kickoff'unda (başlamış maç açık kalmaz)
 --   kendi saati olmayan maç (ertelenen/iptal ya da saatsiz): haftanın saatli maçlarının EN GEÇ adayı (haftayla birlikte)
---   kapanış = least(aday, son saat, o maçın locked_at'i)
+--   kapanış = least(aday, o maçın locked_at'i)
 create or replace function private.match_close_mac(w smallint, i smallint) returns timestamptz
 language sql stable security definer set search_path = '' as $$
   with d as (
@@ -269,10 +283,10 @@ language sql stable security definer set search_path = '' as $$
            g.kickoff is not null
              and coalesce(g.status, '') not in ('PST', 'CANC', 'Match Postponed', 'Match Cancelled') as timed,
            case when g.kickoff is null then null
+                when (select d.deadline from d) is not null then case when not g.kickoff_tentative then g.kickoff end
                 when not g.kickoff_tentative then g.kickoff - public.close_before()
-                when (select d.deadline from d) is null then
-                  ((((g.kickoff at time zone 'UTC') + interval '3 hours')::date - 2)::timestamp + interval '16 hours')
-                    at time zone 'UTC'
+                else ((((g.kickoff at time zone 'UTC') + interval '3 hours')::date - 2)::timestamp + interval '16 hours')
+                       at time zone 'UTC'
            end as own
       from public.fixtures g
      where g.week = w
@@ -280,16 +294,20 @@ language sql stable security definer set search_path = '' as $$
   select least(
     case when (select o.timed from o where o.idx = i)
          then (select o.own from o where o.idx = i)
-         else (select max(o.own) from o where o.timed) end,
+         when (select d.deadline from d) is null then (select max(o.own) from o where o.timed) end,
     (select d.deadline from d),
     (select o.locked_at from o where o.idx = i));
 $$;
 
 -- Maçın kapanış anı (ayara göre): "hafta" kipinde haftanın kapanışı, "mac" kipinde maçın kendi kapanışı.
+-- 14. iş: son saat ilk maçtan sonraya konabildiği için "hafta" kipinde de kesin saatli maç en geç kendi kickoff'unda kilitlenir.
 create or replace function public.match_close_at(w smallint, i smallint) returns timestamptz
 language sql stable security definer set search_path = '' as $$
   select case when public.close_mode() = 'mac' then private.match_close_mac(w, i)
-              else private.week_close_hafta(w) end;
+              else least(private.week_close_hafta(w),
+                         (select g.kickoff from public.fixtures g join public.weeks wk on wk.week = g.week
+                           where g.week = w and g.idx = i and wk.deadline is not null and not g.kickoff_tentative
+                             and coalesce(g.status, '') not in ('PST', 'CANC', 'Match Postponed', 'Match Cancelled'))) end;
 $$;
 
 -- Haftanın kapanış anı (js/lock.js weekCloseAt ile aynı): "hafta" kipinde yukarıdaki kural; "mac" kipinde maçların en erken
@@ -309,19 +327,40 @@ language sql stable security definer set search_path = '' as $$
       or exists (select 1 from public.results r where r.week = w and r.idx = i);
 $$;
 
--- Hafta kapandı mı (tahmin/joker yazma kapalı, herkesin tahmini görünür)? "mac" kipinde: bütün maçlar kilitli.
+-- Maç başladı mı: sonucu var ya da başlama saati geldi (ertelenen/iptal maçın eski saati sayılmaz). js/lock.js matchStarted.
+create or replace function private.match_started(w smallint, i smallint) returns boolean
+language sql stable security definer set search_path = '' as $$
+  select exists (select 1 from public.results r where r.week = w and r.idx = i)
+      or exists (select 1 from public.fixtures f
+                  where f.week = w and f.idx = i and f.kickoff <= now()
+                    and coalesce(f.status, '') not in ('PST', 'CANC', 'Match Postponed', 'Match Cancelled'));
+$$;
+
+-- 14. iş — YAZMA açık mı: maç kilitli değil YA DA admin yeniden açtı (reopen_until gelmedi). Başlamış/sonuçlanmış maç yalnız
+-- admin bunu bilerek açtıysa (reopen_started); yoksa açıkken başlayan ya da sonucu gelen maç o anda kapanır.
+-- Tahmin ve joker yazma politikaları ile jokers_guard bunu kullanır; OKUMA hep match_locked'a bakar (herkes birbirinin
+-- tahminini zaten gördü, yeniden açılınca gizlenmez). js/lock.js isWritable ile aynı.
+create or replace function public.match_writable(w smallint, i smallint) returns boolean
+language sql stable security definer set search_path = '' as $$
+  select not public.match_locked(w, i)
+      or coalesce((select f.reopen_until > now() and (f.reopen_started or not private.match_started(w, i))
+                     from public.fixtures f where f.week = w and f.idx = i), false);
+$$;
+
+-- Hafta kapandı mı (herkesin tahmini görünür)? "mac" kipinde ve son saatli haftada (14. iş: maçlar ayrı ayrı
+-- kilitlenebilir): bütün maçlar kilitli.
 create or replace function public.week_closed(w smallint) returns boolean
 language sql stable security definer set search_path = '' as $$
-  select case when public.close_mode() = 'mac'
-              then coalesce((select bool_and(public.match_locked(w, g.idx)) from public.fixtures g where g.week = w), false)
-              else coalesce(private.week_close_hafta(w) <= now(), false) end;
+  select (public.close_mode() <> 'mac' and coalesce(private.week_close_hafta(w) <= now(), false))
+      or ((public.close_mode() = 'mac' or exists (select 1 from public.weeks wk where wk.week = w and wk.deadline is not null))
+          and coalesce((select bool_and(public.match_locked(w, g.idx)) from public.fixtures g where g.week = w), false));
 $$;
 
 -- Yapışkan kilit: şu an kilitli olup locked_at'i boş maçları işaretler (w null ise bütün haftalar). Kapanmış haftanın
 -- BÜTÜN maçları işaretlenir ("mac" kipinde kilitlenen her maç ayrı). Kilidi açabilecek her değişiklikten ÖNCE çağrılır:
 -- otomatik saat/sonuç (apply_round_json), son saatin değişmesi, sonucun silinmesi, kapanış ayarının değişmesi
 -- (admin_set_setting); ayrıca her senkron turunda (sync_tick). Böylece başkalarının tahmini bir kez göründükten sonra
--- hafta (ya da maç) yeniden tahmine açılmaz.
+-- hafta (ya da maç) kendiliğinden yeniden tahmine açılmaz (admin açar: reopen_until; damga onu bozmaz).
 create or replace function private.stamp_locks(w smallint default null) returns int
 language plpgsql security definer set search_path = '' as $$
 declare
@@ -348,10 +387,12 @@ end $$;
 revoke all on function public.close_mode(), public.close_before(), private.week_close_hafta(smallint),
                        private.match_close_mac(smallint, smallint), public.match_close_at(smallint, smallint),
                        public.week_close_at(smallint), public.week_closed(smallint), public.match_locked(smallint, smallint),
+                       public.match_writable(smallint, smallint), private.match_started(smallint, smallint),
                        private.stamp_locks(smallint), private.weeks_keep_lock()
   from public, anon, authenticated;
 grant execute on function public.close_mode(), public.close_before(), public.match_close_at(smallint, smallint),
-                          public.week_close_at(smallint), public.week_closed(smallint), public.match_locked(smallint, smallint)
+                          public.week_close_at(smallint), public.week_closed(smallint), public.match_locked(smallint, smallint),
+                          public.match_writable(smallint, smallint)
   to authenticated;
 
 -- 11. tur: sunucu saati (epoch milisaniye). Site, telefon saati yanlışsa kilit ve geri sayımı buna göre kaydırır
@@ -452,13 +493,18 @@ create policy predictions_read on public.predictions for select to authenticated
   using (player_id = public.my_player_id()
          or public.is_admin()
          or (public.match_locked(week, idx) and public.is_member()));
+-- ======== TAHMİN YAZMA (yeniden çalıştırılabilir — tools/build-setup.mjs "tur14" güncellemesi bu bölümü alır) ========
+drop policy if exists predictions_own_insert on public.predictions;
+drop policy if exists predictions_own_update on public.predictions;
+drop policy if exists predictions_own_delete on public.predictions;
 create policy predictions_own_insert on public.predictions for insert to authenticated
-  with check (player_id = public.my_player_id() and not public.match_locked(week, idx));
+  with check (player_id = public.my_player_id() and public.match_writable(week, idx));
 create policy predictions_own_update on public.predictions for update to authenticated
-  using      (player_id = public.my_player_id() and not public.match_locked(week, idx))
-  with check (player_id = public.my_player_id() and not public.match_locked(week, idx));
+  using      (player_id = public.my_player_id() and public.match_writable(week, idx))
+  with check (player_id = public.my_player_id() and public.match_writable(week, idx));
 create policy predictions_own_delete on public.predictions for delete to authenticated
-  using (player_id = public.my_player_id() and not public.match_locked(week, idx));
+  using (player_id = public.my_player_id() and public.match_writable(week, idx));
+-- ======== TAHMİN YAZMA SONU ========
 
 grant select, insert, update, delete on public.push_subscriptions to authenticated;
 create policy push_own_read on public.push_subscriptions for select to authenticated
@@ -511,7 +557,7 @@ create trigger push_keep_recent after insert on public.push_subscriptions
 -- ---------- ANINDA GÜNCELLEME (Realtime postgres_changes) ----------
 -- Realtime INSERT/UPDATE olaylarını her abone için RLS ile süzer; DELETE olaylarını SÜZMEZ (birincil anahtar herkese
 -- gider). Bu yüzden predictions yayında DEĞİL: silinen tahminin (oyuncu, hafta, maç) bilgisi sızmasın. Başkalarının
--- tahmini zaten yalnız kilitli maçta görünür ve kilitli maçta değişmez; kendi tahmini kaydedince ön yüz yeniden yükler.
+-- tahmini zaten yalnız kilitli maçta görünür ve orada (admin açmadıkça) değişmez; kendi tahmini kaydedince ön yüz yeniden yükler.
 alter publication supabase_realtime add table public.results, public.fixtures, public.weeks;
 -- ======== BİTTİ 00_schema.sql ========
 
@@ -966,7 +1012,15 @@ end $$;
 --     hepsi Pazar 12:00 UTC): saat yazılır ama "kesin değil" işaretlenir.
 --   * Saat "00:00" (belli değil) ve maçın kesin saati yoksa: o günün başı (İstanbul) yazılır, "kesin değil" işaretlenir.
 --     Maç böylece en geç o gün başında kilitlenir. Kesin bir saat varsa korunur.
+-- 14. iş: elle ayarlanan maçta (fixtures.manual) saat ve durum EZİLMEZ; otomatiğin değeri auto_state'e yazılır ("otomatiğe
+-- dön" için). Skor (api_home/api_away) ve bitmiş maçın sonucu yine alınır.
 -- Önce private.stamp_locks(): saat ileri alınsa (erteleme) bile bir kez kilitlenmiş maç yeniden açılmaz.
+-- fixtures.auto_state biçimi (UTC, oturumun saat diliminden bağımsız).
+create or replace function private.fixture_auto(ko timestamptz, tent boolean, st text) returns jsonb
+language sql immutable set search_path = '' as $$
+  select jsonb_build_object('kickoff', to_char(ko at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'), 'tentative', coalesce(tent, false), 'status', st);
+$$;
+
 create or replace function private.apply_round_json(r smallint, payload jsonb) returns jsonb
 language plpgsql security definer set search_path = '' as $$
 declare
@@ -993,6 +1047,10 @@ declare
   new_aa    smallint;
   tent      boolean;
   new_tent  boolean;
+  new_auto  jsonb;
+  own_ko    timestamptz;   -- elle ayarlanan saat/durum (manual)
+  own_tent  boolean;
+  own_st    text;
   day       date;
   placeholder boolean;
   cur       public.results%rowtype;
@@ -1039,6 +1097,13 @@ begin
       continue;
     end if;
     n_matched := n_matched + 1;
+    if fx.manual then
+      -- aşağıdaki hesap otomatiğin son bildiği değerler üzerinden yürür; elle girilenler sonda geri konur
+      own_ko := fx.kickoff; own_tent := fx.kickoff_tentative; own_st := fx.status;
+      fx.kickoff := (fx.auto_state->>'kickoff')::timestamptz;
+      fx.kickoff_tentative := coalesce((fx.auto_state->>'tentative')::boolean, false);
+      fx.status := fx.auto_state->>'status';
+    end if;
     if not fx.week = any(touched) then
       touched := touched || fx.week;
     end if;
@@ -1073,11 +1138,17 @@ begin
     new_eid := coalesce(eid, fx.tsdb_event_id);
     new_ah  := case when have then hs else fx.api_home end;
     new_aa  := case when have then aws else fx.api_away end;
+    new_auto := fx.auto_state;
+    if fx.manual then
+      new_auto := private.fixture_auto(new_ko, new_tent, new_st);
+      new_ko := own_ko; new_tent := own_tent; new_st := own_st;
+      fx.kickoff := own_ko; fx.kickoff_tentative := own_tent; fx.status := own_st;
+    end if;
 
-    if (new_ko, new_tent, new_st, new_eid, new_ah, new_aa)
-       is distinct from (fx.kickoff, fx.kickoff_tentative, fx.status, fx.tsdb_event_id, fx.api_home, fx.api_away) then
+    if (new_ko, new_tent, new_st, new_eid, new_ah, new_aa, new_auto)
+       is distinct from (fx.kickoff, fx.kickoff_tentative, fx.status, fx.tsdb_event_id, fx.api_home, fx.api_away, fx.auto_state) then
       update public.fixtures f
-         set kickoff = new_ko, kickoff_tentative = new_tent, status = new_st, tsdb_event_id = new_eid,
+         set kickoff = new_ko, kickoff_tentative = new_tent, status = new_st, tsdb_event_id = new_eid, auto_state = new_auto,
              api_home = new_ah, api_away = new_aa,
              api_seen_at = case when (new_ah, new_aa) is distinct from (fx.api_home, fx.api_away)
                                 then now() else f.api_seen_at end
@@ -1289,7 +1360,7 @@ begin
 end $$;
 
 revoke all on function private.tsdb_score(text), private.tsdb_kickoff(jsonb), private.tsdb_day(jsonb),
-                       private.apply_round_json(smallint, jsonb), private.pick_round(timestamptz),
+                       private.apply_round_json(smallint, jsonb), private.fixture_auto(timestamptz, boolean, text), private.pick_round(timestamptz),
                        private.pick_round_urgent(timestamptz), private.pick_job(timestamptz), private.mark_program(smallint),
                        private.last_fetch_at(smallint, timestamptz),
                        private.process_fetch(bigint, int, text, text)
@@ -1979,7 +2050,8 @@ grant execute on function public.invite_claim(text, text), public.invite_link(te
 -- ======== BAŞLA 70_game.sql ========
 -- 70_game.sql — JOKER ve DERBİ (4. tur) + çarpanlı puan görünümleri.
 -- Sıra: 00_schema → 10_seed → 20_sync → 30_push → 40_cron → 50_admin → 60_invite → 70_game → 70_reactions.
--- Var olan bir projeye de tek başına uygulanabilir ve yeniden çalıştırılabilir (if not exists / drop if exists).
+-- Var olan bir projeye de uygulanabilir ve yeniden çalıştırılabilir (if not exists / drop if exists); 14. işten beri 00_schema
+-- KİLİT bölümünü (public.match_writable) ister ve ardından 80_season uygulanır (admin_set_setting'in güncel hali orada).
 -- 17 tools/build-setup.mjs tarafından doldurulur (varsayılan 16).
 --
 -- Kurallar (js/scoring.js ve supabase/functions/bildirim/logic.ts ile aynı):
@@ -1991,7 +2063,7 @@ grant execute on function public.invite_claim(text, text), public.invite_link(te
 --     eski kayıtta derbide joker kalmışsa görünümler joker çarpanını uygulamaz. Çarpan en çok 2.
 --   * puan = taban (3/1/0) × çarpan (derbi 2 · joker 2 · değilse 1).
 --   * Joker kilidi: mevcut joker maçı kilitliyse o haftanın jokeri artık değişmez (taşınamaz, silinemez);
---     kilitli maça joker konamaz. Başkasının jokeri, joker maçı kilitlenince görünür; admin hepsini görür.
+--     kilitli maça joker konamaz (admin yeniden açtıysa yazılır: public.match_writable, 14. iş). Başkasının jokeri, joker maçı kilitlenince görünür; admin hepsini görür.
 
 -- ---------- AYARLAR ----------
 
@@ -2090,17 +2162,17 @@ begin
     if new.player_id <> old.player_id or new.week <> old.week then
       raise exception 'joker başka haftaya taşınamaz' using errcode = '42501';
     end if;
-    if new.idx <> old.idx and public.match_locked(old.week, old.idx) then
+    if new.idx <> old.idx and not public.match_writable(old.week, old.idx) then
       raise exception 'joker maçı kilitli' using errcode = '42501';
     end if;
     new.updated_at := now();
   elsif tg_op = 'DELETE' then
-    if public.match_locked(old.week, old.idx) then
+    if not public.match_writable(old.week, old.idx) then
       raise exception 'joker maçı kilitli' using errcode = '42501';
     end if;
     return old;
   end if;
-  if public.match_locked(new.week, new.idx) then
+  if not public.match_writable(new.week, new.idx) then
     raise exception 'maç kilitli' using errcode = '42501';
   end if;
   if public.joker_on_derby(new.week, new.idx) then
@@ -2128,14 +2200,14 @@ create policy jokers_read on public.jokers for select to authenticated
          or (public.match_locked(week, idx) and public.is_member()));
 create policy jokers_own_insert on public.jokers for insert to authenticated
   with check (player_id = public.my_player_id() and week >= public.rules_from_week()
-              and not public.match_locked(week, idx) and not public.joker_on_derby(week, idx));
--- using: eski satırın maçı kilitsiz (derbideki eski joker taşınabilir) · with check: yeni maç kilitsiz ve derbi değil
+              and public.match_writable(week, idx) and not public.joker_on_derby(week, idx));
+-- using: eski satırın maçı yazılabilir (derbideki eski joker taşınabilir) · with check: yeni maç kilitsiz ve derbi değil
 create policy jokers_own_update on public.jokers for update to authenticated
-  using      (player_id = public.my_player_id() and not public.match_locked(week, idx))
+  using      (player_id = public.my_player_id() and public.match_writable(week, idx))
   with check (player_id = public.my_player_id() and week >= public.rules_from_week()
-              and not public.match_locked(week, idx) and not public.joker_on_derby(week, idx));
+              and public.match_writable(week, idx) and not public.joker_on_derby(week, idx));
 create policy jokers_own_delete on public.jokers for delete to authenticated
-  using (player_id = public.my_player_id() and not public.match_locked(week, idx));
+  using (player_id = public.my_player_id() and public.match_writable(week, idx));
 
 -- jokers Realtime yayınında DEĞİL: DELETE olayları RLS'siz yayılır ((oyuncu, hafta) bilgisi kilitten önce sızmasın).
 
@@ -2289,7 +2361,7 @@ language sql immutable set search_path = '' as $$
   select '2026-27'::text;
 $$;
 
--- ======== AYARLAR (yeniden çalıştırılabilir — tools/build-setup.mjs "tur13" güncellemesi bu bölümü alır) ========
+-- ---------- AYARLAR ----------
 
 -- JSON değer zaman damgası dizgesi mi (saat dilimli ISO)? Uygunsa null, değilse sebep.
 create or replace function private.json_ts_problem(v jsonb) returns text
@@ -2381,7 +2453,7 @@ $$;
 --                     (Admin > Tahmin kapanışı "Kaydet"; ara bir kuralla damga basılmasın). Kendisi saklanmaz.
 -- Kapanış ayarı değişmeden ÖNCE o an kilitli bütün maçlar damgalanır (private.stamp_locks): değişiklik geriye dönük kilit
 -- açmaz (başkalarının tahmini bir kez göründüyse o maç yeniden tahmine açılmaz).
--- half_freeze yalnız sunucu tarafından yazılır (private.freeze_half).
+-- half_freeze yalnız sunucu tarafından yazılır (private.freeze_half). Değişiklikler admin_log'a tetikle yazılır (90_admin.sql).
 create or replace function public.admin_set_setting(p_key text, p_value jsonb) returns jsonb
 language plpgsql security definer set search_path = '' as $$
 begin
@@ -2445,7 +2517,6 @@ revoke all on function public.current_season(), public.season_lock_at(), public.
 grant execute on function public.current_season(), public.season_lock_at(), public.relegation_count(),
                           public.admin_set_setting(text, jsonb)
   to authenticated;
--- ======== AYARLAR SONU ========
 
 -- ---------- SONUÇ KAYDI ----------
 
@@ -3049,5 +3120,415 @@ insert into public.goals (week, idx, minute, team_side, player, assist, kind, ts
   (15, 5, 39, 'away', 'Gift Orban', 'Yira Collins Sor', 'goal', '2047897')
 on conflict (tsdb_id) do nothing;
 -- ======== BİTTİ 85_goals_seed.sql ========
+
+-- ======== BAŞLA 90_admin.sql ========
+-- 90_admin.sql — 14. iş: admin'e geniş yetki (kilidi aç/kapat, başkasının tahmini ve jokeri, maç saati, takım, hesap bağlantısı, kayıt).
+-- En son uygulanır (00_schema KİLİT bölümü, 20_sync, 60_invite, 70_game, 80_season'a dayanır). Yeniden çalıştırılabilir.
+--
+-- Kurallar (js/lock.js, js/store.js applyAdmin* ile aynı):
+--   * Hepsi yalnız admin (değilse 42501). Geçersiz girdi 22023.
+--   * Yeniden açma yalnız YAZMAYI açar (fixtures.reopen_until → public.match_writable); kilit damgası ve görünürlük değişmez.
+--     p_started = false iken başlamış/sonuçlanmış maç atlanır; açılan maç başlayınca ya da sonucu gelince kapanır (saat sonradan
+--     değişse de; fixtures.reopen_started = false). p_started = true: hepsi süre dolana kadar açık kalır.
+--   * Admin'in girdiği tahmin by_admin = true taşır (herkes görür); oyuncu kendisi değiştirince false olur (tetik).
+--   * Elle ayarlanan maçta (fixtures.manual) otomatik senkron saat/durumu ezmez, skoru alır (20_sync.sql).
+--   * Her işlem public.admin_log'a yazılır (eski → yeni). Son saat (weeks) ve ayarlar (app_settings) tetikle kaydedilir.
+--     Sonuç değişiklikleri zaten result_log'da (80_season.sql).
+--   * Oyuncunun ADI buradan değişmez: site ve eski veri oyuncuyu adıyla tanır (js/data.js PLAYERS).
+
+-- ---------- KAYIT ----------
+
+create table if not exists public.admin_log (
+  id     bigint generated always as identity primary key,
+  at     timestamptz not null default now(),
+  actor  uuid,                                       -- auth.uid()
+  action text not null check (action ~ '^[a-z_]{1,40}$'),
+  detail jsonb not null default '{}'::jsonb
+);
+
+create index if not exists admin_log_at_idx on public.admin_log (at desc, id desc);
+
+alter table public.admin_log enable row level security;
+revoke all on public.admin_log from anon, authenticated;
+grant select on public.admin_log to authenticated;
+drop policy if exists admin_log_read on public.admin_log;
+create policy admin_log_read on public.admin_log for select to authenticated using (public.is_admin());
+-- yazma politikası yok: yalnız aşağıdaki fonksiyonlar yazar
+
+create or replace function private.log_admin(p_action text, p_detail jsonb) returns void
+language sql volatile security definer set search_path = '' as $$
+  insert into public.admin_log (actor, action, detail) values (auth.uid(), p_action, coalesce(p_detail, '{}'::jsonb));
+$$;
+
+-- Son saat ve ayar değişikliği: tarayıcıdan (oturumlu) gelen her gerçek değişiklik kaydedilir; sunucu işleri (cron) değil.
+create or replace function private.log_deadline() returns trigger
+language plpgsql security definer set search_path = '' as $$
+begin
+  if auth.uid() is not null and new.deadline is distinct from old.deadline then
+    perform private.log_admin('deadline', jsonb_build_object('week', new.week, 'old', old.deadline, 'new', new.deadline));
+  end if;
+  return null;
+end $$;
+
+create or replace function private.log_setting() returns trigger
+language plpgsql security definer set search_path = '' as $$
+declare
+  before jsonb := case when tg_op = 'UPDATE' then old.value end;
+begin
+  if auth.uid() is not null and new.key <> 'half_freeze' and new.value is distinct from before then
+    perform private.log_admin('setting', jsonb_build_object('key', new.key, 'old', before, 'new', new.value));
+  end if;
+  return null;
+end $$;
+
+drop trigger if exists weeks_log_deadline on public.weeks;
+create trigger weeks_log_deadline after update of deadline on public.weeks
+  for each row execute function private.log_deadline();
+drop trigger if exists app_settings_log on public.app_settings;
+create trigger app_settings_log after insert or update on public.app_settings
+  for each row execute function private.log_setting();
+
+-- Admin: son işlemler (en yeni önce). actor: oyuncu adı, 'Admin' ya da null.
+create or replace function public.admin_recent_log(p_limit int default 20)
+returns table (id bigint, at timestamptz, actor text, action text, detail jsonb)
+language plpgsql stable security definer set search_path = '' as $$
+begin
+  if not coalesce(public.is_admin(), false) then
+    raise exception 'yalnız admin' using errcode = '42501';
+  end if;
+  return query
+    select l.id, l.at,
+           case when l.actor is null then null
+                else coalesce((select p.name from public.players p where p.user_id = l.actor), 'Admin') end,
+           l.action, l.detail
+      from public.admin_log l
+     order by l.at desc, l.id desc
+     limit greatest(1, least(coalesce(p_limit, 20), 200));
+end $$;
+
+-- ---------- TAHMİNDE "ADMİN GİRDİ" İŞARETİ ----------
+
+alter table public.predictions add column if not exists by_admin boolean not null default false;
+
+-- Tarayıcıdan gelen her yazmada işaret kalkar (oyuncu kendisi girdi); alanı tarayıcı yazamaz.
+-- Skor değişmeden yeniden yazılırsa işaret durur (şeffaflık işareti gerçek değişiklik olmadan silinemez).
+-- Bilerek security definer DEĞİL: current_user çağıranın rolüdür (results_force_source ile aynı).
+create or replace function public.predictions_by_admin() returns trigger
+language plpgsql set search_path = '' as $$
+begin
+  if current_user in ('authenticated', 'anon') then
+    new.by_admin := tg_op = 'UPDATE' and old.by_admin and (new.home, new.away) is not distinct from (old.home, old.away);
+  end if;
+  return new;
+end $$;
+
+drop trigger if exists predictions_by_admin on public.predictions;
+create trigger predictions_by_admin before insert or update on public.predictions
+  for each row execute function public.predictions_by_admin();
+
+-- ---------- A) KİLİDİ AÇ / KAPAT ----------
+
+-- Haftanın (p_idx null) KAPALI maçlarını ya da tek maçı p_until'e kadar yeniden yazmaya açar (zaten açık maça dokunmaz). Dönüş: {"opened": n, "skipped_started": n}.
+create or replace function public.admin_reopen(p_week smallint, p_idx smallint default null, p_until timestamptz default null,
+                                               p_started boolean default false) returns jsonb
+language plpgsql volatile security definer set search_path = '' as $$
+declare
+  n_open int;
+  n_skip int;
+  prev   jsonb;
+begin
+  if not coalesce(public.is_admin(), false) then
+    raise exception 'yalnız admin' using errcode = '42501';
+  end if;
+  if not exists (select 1 from public.fixtures f where f.week = p_week and (p_idx is null or f.idx = p_idx)) then
+    raise exception 'maç yok' using errcode = '22023';
+  end if;
+  if p_until is null or p_until <= now() or p_until > now() + interval '14 days' then
+    raise exception 'süre şimdi ile 14 gün arasında olmalı' using errcode = '22023';
+  end if;
+
+  select jsonb_object_agg(f.idx, f.reopen_until) filter (where f.reopen_until > now()),
+         count(*) filter (where not coalesce(p_started, false) and private.match_started(f.week, f.idx))
+    into prev, n_skip
+    from public.fixtures f
+   where f.week = p_week and (p_idx is null or f.idx = p_idx);
+
+  update public.fixtures f
+     set reopen_until = case
+           when not coalesce(p_started, false) and f.kickoff is not null
+                and coalesce(f.status, '') not in ('PST', 'CANC', 'Match Postponed', 'Match Cancelled')
+             then least(p_until, f.kickoff)       -- başlayınca kapanır; saat sonradan değişirse match_writable bakar
+           else p_until end,
+         reopen_started = coalesce(p_started, false)
+   where f.week = p_week and (p_idx is null or f.idx = p_idx)
+     and public.match_locked(f.week, f.idx)     -- hâlâ açık maç kendi kuralında kalır
+     and (coalesce(p_started, false) or not private.match_started(f.week, f.idx));
+  get diagnostics n_open = row_count;
+
+  if n_open > 0 then
+    perform private.log_admin('reopen', jsonb_build_object('week', p_week, 'idx', p_idx, 'started', coalesce(p_started, false),
+      'opened', n_open, 'skipped_started', n_skip, 'old', prev, 'new', p_until));
+  end if;
+  return jsonb_build_object('opened', n_open, 'skipped_started', n_skip);
+end $$;
+
+-- Haftayı ya da tek maçı HEMEN kapatır: yeniden açma biter, hiç kapanmamış maç da şimdi kilitlenir (damga; herkesin tahmini
+-- görünür olur). Dönüş: {"closed": n} — yazmaya açıkken kapanan maç sayısı.
+create or replace function public.admin_reclose(p_week smallint, p_idx smallint default null) returns jsonb
+language plpgsql volatile security definer set search_path = '' as $$
+declare
+  n    int;
+  prev jsonb;
+begin
+  if not coalesce(public.is_admin(), false) then
+    raise exception 'yalnız admin' using errcode = '42501';
+  end if;
+  if not exists (select 1 from public.fixtures f where f.week = p_week and (p_idx is null or f.idx = p_idx)) then
+    raise exception 'maç yok' using errcode = '22023';
+  end if;
+  select count(*) filter (where public.match_writable(f.week, f.idx)),
+         jsonb_object_agg(f.idx, f.reopen_until) filter (where f.reopen_until > now())
+    into n, prev
+    from public.fixtures f
+   where f.week = p_week and (p_idx is null or f.idx = p_idx);
+  if n > 0 then
+    update public.fixtures f
+       set reopen_until = null, reopen_started = false, locked_at = coalesce(f.locked_at, now())
+     where f.week = p_week and (p_idx is null or f.idx = p_idx);
+    perform private.log_admin('reclose', jsonb_build_object('week', p_week, 'idx', p_idx, 'closed', n, 'old', prev));
+  end if;
+  return jsonb_build_object('closed', n);
+end $$;
+
+-- ---------- B) BAŞKASININ TAHMİNİ VE JOKERİ ----------
+
+-- Oyuncunun tahminini yazar (kilitli/oynanmış maç dahil); ikisi null = siler. Dönüş: değişti mi.
+create or replace function public.admin_set_prediction(p_player smallint, p_week smallint, p_idx smallint,
+                                                       p_home smallint, p_away smallint) returns boolean
+language plpgsql volatile security definer set search_path = '' as $$
+declare
+  nm  text;
+  cur public.predictions%rowtype;
+  had boolean;
+begin
+  if not coalesce(public.is_admin(), false) then
+    raise exception 'yalnız admin' using errcode = '42501';
+  end if;
+  select p.name into nm from public.players p where p.id = p_player;
+  if nm is null then
+    raise exception 'oyuncu yok' using errcode = '22023';
+  end if;
+  if not exists (select 1 from public.fixtures f where f.week = p_week and f.idx = p_idx) then
+    raise exception 'maç yok' using errcode = '22023';
+  end if;
+  if (p_home is null) <> (p_away is null) then
+    raise exception 'iki skor da girilmeli' using errcode = '22023';
+  end if;
+  if p_home not between 0 and 99 or p_away not between 0 and 99 then
+    raise exception 'skor 0-99 olmalı' using errcode = '22023';
+  end if;
+
+  select * into cur from public.predictions x where x.player_id = p_player and x.week = p_week and x.idx = p_idx;
+  had := found;
+  if p_home is null then
+    if not had then return false; end if;
+    delete from public.predictions x where x.player_id = p_player and x.week = p_week and x.idx = p_idx;
+  else
+    if had and (cur.home, cur.away) is not distinct from (p_home, p_away) then return false; end if;
+    insert into public.predictions (player_id, week, idx, home, away, by_admin)
+    values (p_player, p_week, p_idx, p_home, p_away, true)
+    on conflict (player_id, week, idx) do update set home = excluded.home, away = excluded.away, by_admin = true;
+  end if;
+  perform private.log_admin('prediction', jsonb_build_object('player', nm, 'week', p_week, 'idx', p_idx,
+    'old', case when had then jsonb_build_object('home', cur.home, 'away', cur.away) end,
+    'new', case when p_home is not null then jsonb_build_object('home', p_home, 'away', p_away) end));
+  return true;
+end $$;
+
+-- Oyuncunun o haftaki jokerini koyar/taşır (kilitli maç dahil); p_idx null = kaldırır. Derbi yasağı ve kural haftası geçerli.
+-- Dönüş: değişti mi.
+create or replace function public.admin_set_joker(p_player smallint, p_week smallint, p_idx smallint) returns boolean
+language plpgsql volatile security definer set search_path = '' as $$
+declare
+  nm  text;
+  cur smallint;
+begin
+  if not coalesce(public.is_admin(), false) then
+    raise exception 'yalnız admin' using errcode = '42501';
+  end if;
+  select p.name into nm from public.players p where p.id = p_player;
+  if nm is null then
+    raise exception 'oyuncu yok' using errcode = '22023';
+  end if;
+  if not exists (select 1 from public.weeks w where w.week = p_week) then
+    raise exception 'hafta yok' using errcode = '22023';
+  end if;
+  select j.idx into cur from public.jokers j where j.player_id = p_player and j.week = p_week;
+  if cur is not distinct from p_idx then
+    return false;
+  end if;
+  if p_idx is null then
+    delete from public.jokers j where j.player_id = p_player and j.week = p_week;
+  else
+    if not exists (select 1 from public.fixtures f where f.week = p_week and f.idx = p_idx) then
+      raise exception 'maç yok' using errcode = '22023';
+    end if;
+    if p_week < public.rules_from_week() then
+      raise exception 'bu hafta joker yok' using errcode = '22023';
+    end if;
+    if public.joker_on_derby(p_week, p_idx) then
+      raise exception 'derbi zaten ×2, joker konmaz' using errcode = '22023';
+    end if;
+    insert into public.jokers (player_id, week, idx) values (p_player, p_week, p_idx)
+    on conflict (player_id, week) do update set idx = excluded.idx, updated_at = now();
+  end if;
+  perform private.log_admin('joker', jsonb_build_object('player', nm, 'week', p_week, 'old', cur, 'new', p_idx));
+  return true;
+end $$;
+
+-- ---------- C) MAÇ SAATİ / ERTELEME ----------
+
+-- Maçın saatini ve/ya durumunu elle ayarlar (null = olduğu gibi kalsın). p_status: 'NS' (oynanacak) | 'PST' (ertelendi) | 'CANC' (iptal).
+-- Maç "elle" olur (manual): otomatik senkron saat/durumu ezmez. Kapanmış maçı yeniden AÇMAZ (önce damga; açmak için admin_reopen).
+create or replace function public.admin_set_fixture(p_week smallint, p_idx smallint, p_kickoff timestamptz default null,
+                                                    p_status text default null) returns void
+language plpgsql volatile security definer set search_path = '' as $$
+declare
+  fx public.fixtures%rowtype;
+begin
+  if not coalesce(public.is_admin(), false) then
+    raise exception 'yalnız admin' using errcode = '42501';
+  end if;
+  if p_kickoff is null and p_status is null then
+    raise exception 'saat ya da durum gerekli' using errcode = '22023';
+  end if;
+  if p_status is not null and p_status not in ('NS', 'PST', 'CANC') then
+    raise exception 'durum NS, PST ya da CANC olmalı' using errcode = '22023';
+  end if;
+  if p_kickoff is not null and (p_kickoff < now() - interval '400 days' or p_kickoff > now() + interval '400 days') then
+    raise exception 'saat aralık dışı' using errcode = '22023';
+  end if;
+  perform private.stamp_locks(p_week);
+  select * into fx from public.fixtures f where f.week = p_week and f.idx = p_idx for update;
+  if not found then
+    raise exception 'maç yok' using errcode = '22023';
+  end if;
+  update public.fixtures f
+     set kickoff = coalesce(p_kickoff, f.kickoff),
+         kickoff_tentative = case when p_kickoff is not null then false else f.kickoff_tentative end,
+         status = coalesce(p_status, f.status),
+         manual = true,
+         auto_state = case when f.manual then f.auto_state else private.fixture_auto(f.kickoff, f.kickoff_tentative, f.status) end
+   where f.week = p_week and f.idx = p_idx;
+  perform private.mark_program(p_week);
+  perform private.log_admin('fixture', jsonb_build_object('week', p_week, 'idx', p_idx,
+    'old', jsonb_build_object('kickoff', fx.kickoff, 'status', fx.status, 'manual', fx.manual),
+    'new', jsonb_build_object('kickoff', coalesce(p_kickoff, fx.kickoff), 'status', coalesce(p_status, fx.status), 'manual', true)));
+end $$;
+
+-- "Otomatiğe dön": saat/durum otomatiğin son bildiği değere döner, senkron yeniden günceller. Elle değilse bir şey yapmaz.
+create or replace function public.admin_auto_fixture(p_week smallint, p_idx smallint) returns void
+language plpgsql volatile security definer set search_path = '' as $$
+declare
+  fx  public.fixtures%rowtype;
+  aft public.fixtures%rowtype;
+begin
+  if not coalesce(public.is_admin(), false) then
+    raise exception 'yalnız admin' using errcode = '42501';
+  end if;
+  perform private.stamp_locks(p_week);
+  select * into fx from public.fixtures f where f.week = p_week and f.idx = p_idx for update;
+  if not found then
+    raise exception 'maç yok' using errcode = '22023';
+  end if;
+  if not fx.manual then
+    return;
+  end if;
+  update public.fixtures f
+     set kickoff = (fx.auto_state->>'kickoff')::timestamptz,
+         kickoff_tentative = coalesce((fx.auto_state->>'tentative')::boolean, false),
+         status = fx.auto_state->>'status', manual = false, auto_state = null
+   where f.week = p_week and f.idx = p_idx
+  returning * into aft;
+  perform private.mark_program(p_week);
+  perform private.log_admin('fixture_auto', jsonb_build_object('week', p_week, 'idx', p_idx,
+    'old', jsonb_build_object('kickoff', fx.kickoff, 'status', fx.status, 'manual', true),
+    'new', jsonb_build_object('kickoff', aft.kickoff, 'status', aft.status, 'manual', false)));
+end $$;
+
+-- ---------- C) OYUNCU ----------
+
+-- Oyuncunun takımı (forma rozeti): gs | fb | bjk | ts | tr.
+create or replace function public.admin_set_team(p_player smallint, p_team text) returns void
+language plpgsql volatile security definer set search_path = '' as $$
+declare
+  pl public.players%rowtype;
+begin
+  if not coalesce(public.is_admin(), false) then
+    raise exception 'yalnız admin' using errcode = '42501';
+  end if;
+  if p_team is null or p_team not in ('gs', 'fb', 'bjk', 'ts', 'tr') then
+    raise exception 'takım geçersiz' using errcode = '22023';
+  end if;
+  select * into pl from public.players p where p.id = p_player;
+  if not found then
+    raise exception 'oyuncu yok' using errcode = '22023';
+  end if;
+  if pl.team = p_team then
+    return;
+  end if;
+  update public.players p set team = p_team where p.id = p_player;
+  perform private.log_admin('team', jsonb_build_object('player', pl.name, 'old', pl.team, 'new', p_team));
+end $$;
+
+-- Hesap bağlantısını koparır ve yeni davet kodu döndürür (yalnız bu sefer görünür; kayda yazılmaz). Tahminler, jokerler,
+-- puanlar durur. O hesabın bildirim abonelikleri ve açık oturumları silinir (admin hesabıysa oturumuna dokunulmaz).
+create or replace function public.admin_unlink(p_player smallint) returns text
+language plpgsql volatile security definer set search_path = '' as $$
+declare
+  pl public.players%rowtype;
+begin
+  if not coalesce(public.is_admin(), false) then
+    raise exception 'yalnız admin' using errcode = '42501';
+  end if;
+  select * into pl from public.players p where p.id = p_player for update;
+  if not found then
+    raise exception 'oyuncu yok' using errcode = '22023';
+  end if;
+  if pl.user_id is not null then
+    update public.players p set user_id = null where p.id = p_player;
+    if not exists (select 1 from public.admins a where a.user_id = pl.user_id) then
+      delete from public.push_subscriptions s where s.user_id = pl.user_id;
+      begin
+        delete from auth.sessions s where s.user_id = pl.user_id;
+      exception when undefined_table or insufficient_privilege then
+        null;   -- oturum tablosu yok/kapalı: bağlantı zaten koptu, hesap hiçbir şey okuyamaz
+      end;
+    end if;
+  end if;
+  perform private.log_admin('unlink', jsonb_build_object('player', pl.name, 'old', pl.user_id is not null, 'new', false));
+  return private.new_invite(p_player, false);
+end $$;
+
+-- ---------- YETKİ ----------
+
+revoke all on function private.log_admin(text, jsonb), private.log_deadline(), private.log_setting(),
+                       public.predictions_by_admin()
+  from public, anon, authenticated;
+revoke all on function public.admin_recent_log(int),
+                       public.admin_reopen(smallint, smallint, timestamptz, boolean), public.admin_reclose(smallint, smallint),
+                       public.admin_set_prediction(smallint, smallint, smallint, smallint, smallint),
+                       public.admin_set_joker(smallint, smallint, smallint),
+                       public.admin_set_fixture(smallint, smallint, timestamptz, text), public.admin_auto_fixture(smallint, smallint),
+                       public.admin_set_team(smallint, text), public.admin_unlink(smallint)
+  from public, anon, authenticated;
+grant execute on function public.admin_recent_log(int),
+                          public.admin_reopen(smallint, smallint, timestamptz, boolean), public.admin_reclose(smallint, smallint),
+                          public.admin_set_prediction(smallint, smallint, smallint, smallint, smallint),
+                          public.admin_set_joker(smallint, smallint, smallint),
+                          public.admin_set_fixture(smallint, smallint, timestamptz, text), public.admin_auto_fixture(smallint, smallint),
+                          public.admin_set_team(smallint, text), public.admin_unlink(smallint)
+  to authenticated;
+-- ======== BİTTİ 90_admin.sql ========
 
 commit;

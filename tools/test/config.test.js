@@ -87,15 +87,21 @@ test("kilit: ertelenen maç kapanış hesabına girmez ama haftayla birlikte kil
   assert.equal(weekCloseAt(m, 15), null);
 });
 
-test("kilit: admin son saati daha erkense o geçerli; daha geçse kickoff − 1 saat", () => {
+test("kilit: admin son saati kapanışın kendisi — kuraldan erken de olur geç de; başlayan maç kendi saatinde kilitlenir (14. iş)", () => {
   const m = withKickoffs({ "15:0": "2026-12-11T17:00:00Z" });
   m.deadlines[15] = "2026-12-10T20:00:00.000Z";
   assert.equal(weekCloseAt(m, 15), Date.parse("2026-12-10T20:00:00Z"));
   assert.equal(weekCloseInfo(m, 15, 0).source, "deadline");
   assert.equal(isLocked(m, 15, 4, Date.parse("2026-12-10T20:00:00Z")), true);
   m.deadlines[15] = "2026-12-11T18:00:00.000Z";
-  assert.equal(weekCloseAt(m, 15), Date.parse("2026-12-11T16:00:00Z"));
-  assert.equal(weekCloseInfo(m, 15, 0).source, "kickoff");
+  assert.equal(weekCloseAt(m, 15), Date.parse("2026-12-11T18:00:00Z"), "geç son saat geçerli");
+  // maçlar ayrı kapanıyor: önce ilk maçın kendi saati, o kilitlenince son saat
+  const a = weekCloseInfo(m, 15, 0), b = weekCloseInfo(m, 15, Date.parse("2026-12-11T17:30:00Z"));
+  assert.deepEqual([a.source, a.at, a.mode], ["kickoff", "2026-12-11T17:00:00.000Z", "mac"]);
+  assert.deepEqual([b.source, b.at, b.mode], ["deadline", "2026-12-11T18:00:00.000Z", undefined]);
+  assert.equal(isLocked(m, 15, 4, Date.parse("2026-12-11T17:30:00Z")), false, "diğer maçlar son saate kadar açık");
+  assert.equal(isLocked(m, 15, 0, Date.parse("2026-12-11T17:00:00Z") - 1), false);
+  assert.equal(isLocked(m, 15, 0, Date.parse("2026-12-11T17:00:00Z")), true, "başlamış maç açık kalmaz");
   // kickoff yoksa yalnız son saat (eski davranış)
   const n = withKickoffs({});
   n.deadlines[15] = "2026-12-12T08:00:00.000Z";
@@ -125,7 +131,7 @@ test("kilit: saati kesin olmayan hafta — ilk tentatif günün 2 gün öncesi 1
   // kesin maç Pazartesi ise tentatif tahmin (Cuma 19:00) geçerli
   m.fixtures[17][0].kickoff = "2027-01-18T17:00:00.000Z";
   assert.equal(weekCloseAt(m, 17), Date.parse("2027-01-15T16:00:00Z"));
-  // admin son saati koyduysa tentatif tahmin yerine o (kesin kickoff − 1 saatten geç olmamak üzere)
+  // admin son saati koyduysa tentatif tahmin yerine o
   m.deadlines[17] = "2027-01-16T10:00:00.000Z";
   assert.equal(weekCloseAt(m, 17), Date.parse("2027-01-16T10:00:00Z"));
   assert.equal(tentativeCloseMs(Date.parse("2027-01-17T12:00:00Z")), Date.parse("2027-01-15T16:00:00Z"));

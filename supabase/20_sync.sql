@@ -104,7 +104,15 @@ end $$;
 --     hepsi Pazar 12:00 UTC): saat yazılır ama "kesin değil" işaretlenir.
 --   * Saat "00:00" (belli değil) ve maçın kesin saati yoksa: o günün başı (İstanbul) yazılır, "kesin değil" işaretlenir.
 --     Maç böylece en geç o gün başında kilitlenir. Kesin bir saat varsa korunur.
+-- 14. iş: elle ayarlanan maçta (fixtures.manual) saat ve durum EZİLMEZ; otomatiğin değeri auto_state'e yazılır ("otomatiğe
+-- dön" için). Skor (api_home/api_away) ve bitmiş maçın sonucu yine alınır.
 -- Önce private.stamp_locks(): saat ileri alınsa (erteleme) bile bir kez kilitlenmiş maç yeniden açılmaz.
+-- fixtures.auto_state biçimi (UTC, oturumun saat diliminden bağımsız).
+create or replace function private.fixture_auto(ko timestamptz, tent boolean, st text) returns jsonb
+language sql immutable set search_path = '' as $$
+  select jsonb_build_object('kickoff', to_char(ko at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'), 'tentative', coalesce(tent, false), 'status', st);
+$$;
+
 create or replace function private.apply_round_json(r smallint, payload jsonb) returns jsonb
 language plpgsql security definer set search_path = '' as $$
 declare
@@ -131,6 +139,10 @@ declare
   new_aa    smallint;
   tent      boolean;
   new_tent  boolean;
+  new_auto  jsonb;
+  own_ko    timestamptz;   -- elle ayarlanan saat/durum (manual)
+  own_tent  boolean;
+  own_st    text;
   day       date;
   placeholder boolean;
   cur       public.results%rowtype;
@@ -177,6 +189,13 @@ begin
       continue;
     end if;
     n_matched := n_matched + 1;
+    if fx.manual then
+      -- aşağıdaki hesap otomatiğin son bildiği değerler üzerinden yürür; elle girilenler sonda geri konur
+      own_ko := fx.kickoff; own_tent := fx.kickoff_tentative; own_st := fx.status;
+      fx.kickoff := (fx.auto_state->>'kickoff')::timestamptz;
+      fx.kickoff_tentative := coalesce((fx.auto_state->>'tentative')::boolean, false);
+      fx.status := fx.auto_state->>'status';
+    end if;
     if not fx.week = any(touched) then
       touched := touched || fx.week;
     end if;
@@ -211,11 +230,17 @@ begin
     new_eid := coalesce(eid, fx.tsdb_event_id);
     new_ah  := case when have then hs else fx.api_home end;
     new_aa  := case when have then aws else fx.api_away end;
+    new_auto := fx.auto_state;
+    if fx.manual then
+      new_auto := private.fixture_auto(new_ko, new_tent, new_st);
+      new_ko := own_ko; new_tent := own_tent; new_st := own_st;
+      fx.kickoff := own_ko; fx.kickoff_tentative := own_tent; fx.status := own_st;
+    end if;
 
-    if (new_ko, new_tent, new_st, new_eid, new_ah, new_aa)
-       is distinct from (fx.kickoff, fx.kickoff_tentative, fx.status, fx.tsdb_event_id, fx.api_home, fx.api_away) then
+    if (new_ko, new_tent, new_st, new_eid, new_ah, new_aa, new_auto)
+       is distinct from (fx.kickoff, fx.kickoff_tentative, fx.status, fx.tsdb_event_id, fx.api_home, fx.api_away, fx.auto_state) then
       update public.fixtures f
-         set kickoff = new_ko, kickoff_tentative = new_tent, status = new_st, tsdb_event_id = new_eid,
+         set kickoff = new_ko, kickoff_tentative = new_tent, status = new_st, tsdb_event_id = new_eid, auto_state = new_auto,
              api_home = new_ah, api_away = new_aa,
              api_seen_at = case when (new_ah, new_aa) is distinct from (fx.api_home, fx.api_away)
                                 then now() else f.api_seen_at end
@@ -427,7 +452,7 @@ begin
 end $$;
 
 revoke all on function private.tsdb_score(text), private.tsdb_kickoff(jsonb), private.tsdb_day(jsonb),
-                       private.apply_round_json(smallint, jsonb), private.pick_round(timestamptz),
+                       private.apply_round_json(smallint, jsonb), private.fixture_auto(timestamptz, boolean, text), private.pick_round(timestamptz),
                        private.pick_round_urgent(timestamptz), private.pick_job(timestamptz), private.mark_program(smallint),
                        private.last_fetch_at(smallint, timestamptz),
                        private.process_fetch(bigint, int, text, text)

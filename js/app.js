@@ -6,9 +6,9 @@
 // 8. tur: tek tarz (Gece); tarz düğmesi yok, eski "akd-theme" tercihi açılışta silinir.
 // 9. tur: Puan > Haftalar durumu (histWeek, histPlayer).
 
-import { PLAYERS, ADMIN, WEEKS, MATCHES_PER_WEEK, INPUT_MAX, isPlayer, isIdx } from "./data.js";
+import { PLAYERS, ADMIN, WEEKS, MATCHES_PER_WEEK, INPUT_MAX, isPlayer, isIdx, setPlayerTeams } from "./data.js";
 import { currentWeek, resolvedCount, isComplete } from "./scoring.js";
-import { isLocked, deadlinePassed, kickoffWeek, kickoffPassed } from "./lock.js";
+import { isLocked, isWritable, deadlinePassed, kickoffWeek, kickoffPassed } from "./lock.js";
 import { StoreError, legacyPayload, BACKUP_KEY } from "./store.js";
 import { createDemoStore, createBackupStore, parseDemoNow } from "./store-demo.js";
 import { fromLegacy } from "./legacy.js";
@@ -156,7 +156,7 @@ function forgetStoredDraft(player) {
 function storedDraftWeek(player) {
   const st = readStoredDraft(player);
   if (!st || !state.model) return null;
-  for (const idx of st.values.keys()) if (!isLocked(state.model, st.week, idx, state.nowTs)) return st.week;
+  for (const idx of st.values.keys()) if (isWritable(state.model, st.week, idx, state.nowTs)) return st.week;
   return null;
 }
 
@@ -168,7 +168,7 @@ function beginDraft(kind, player, week) {
   if (!st || st.week !== week) return;
   let restored = 0, dropped = 0;
   for (const [idx, e] of st.values) {
-    if (isLocked(state.model, week, idx, state.nowTs)) { dropped++; continue; }
+    if (!isWritable(state.model, week, idx, state.nowTs)) { dropped++; continue; }
     if (sameEntry(e, savedEntry(kind, player, week, idx))) continue;
     draft.values.set(idx, e);
     restored++;
@@ -238,7 +238,7 @@ function pruneLockedDraft() {
   if (draft?.kind !== "pred" || !state.model) return 0;
   let dropped = 0;
   for (const idx of [...draft.values.keys()]) {
-    if (isLocked(state.model, draft.week, idx, state.nowTs)) { draft.values.delete(idx); dropped++; }
+    if (!isWritable(state.model, draft.week, idx, state.nowTs)) { draft.values.delete(idx); dropped++; }
   }
   if (dropped) persistDraft();
   return dropped;
@@ -302,10 +302,10 @@ async function save() {
       state.nowTs = clock();   // sunucu saati farkı yüklemede ölçülür
       const idxs = err.detail?.idx || [];
       // yalnız taze modelle: eski modelde açık görünen maç için taslak silinmesin
-      const serverOnly = reloaded && idxs.length > 0 && idxs.every((idx) => !isLocked(state.model, d.week, idx, state.nowTs));
+      const serverOnly = reloaded && idxs.length > 0 && idxs.every((idx) => isWritable(state.model, d.week, idx, state.nowTs));
       for (const idx of idxs) {
         // sunucu reddetti ama bu cihazın saatine göre maç açık (telefon saati geride): yine de taslaktan at, döngü olmasın
-        if (serverOnly || isLocked(state.model, d.week, idx, state.nowTs)) d.values.delete(idx);
+        if (serverOnly || !isWritable(state.model, d.week, idx, state.nowTs)) d.values.delete(idx);
       }
       if (draft === d) persistDraft();
       if (serverOnly) {
@@ -632,6 +632,9 @@ async function loadModel({ pickWeek = false, quiet = false } = {}) {
     return;
   }
   state.nowTs = clock();
+  if (typeof state.store?.players === "function") {
+    try { setPlayerTeams(Object.fromEntries((await state.store.players()).map((p) => [p.name, p.team]))); } catch { /* kurulum değeri kalır */ }
+  }
   state.store?.actAs?.(isPlayer(state.me) ? state.me : null);
   // tepki önbelleği model yüklemesinde silinmez (tepkiler ayrı tabloda; realtime "reactions" olayı, kilit geçişi ve
   // kendi tepkin siler). Yalnız depo değişince sıfırlanır.
@@ -713,7 +716,7 @@ function updateAppBadge() {
   const w = openingWeek(state.model, state.nowTs);
   let n = 0;
   for (let i = 0; i < MATCHES_PER_WEEK; i++) {
-    if (!isLocked(state.model, w, i, state.nowTs) && !isComplete(state.model.predictions[state.me]?.[w]?.[i])) n++;
+    if (isWritable(state.model, w, i, state.nowTs) && !isComplete(state.model.predictions[state.me]?.[w]?.[i])) n++;
   }
   setBadge(n);
 }
@@ -946,6 +949,21 @@ const app = {
     }
     render();
   },
+  /**
+   * 14. iş: admin işlemi (kilit, başkasının tahmini, maç saati, takım...). fn(store) → sonuç; ardından model yeniden okunur ve çizilir.
+   * done: başarı metni ya da (sonuç) => metin. Hatada toast ve undefined.
+   */
+  async adminAct(fn, done = "Kaydedildi.") {
+    let out;
+    try {
+      out = await fn(state.store);
+      toast(typeof done === "function" ? done(out) : done);
+    } catch (err) {
+      toast(err?.message || "Olmadı.", "error");
+    }
+    await loadModel({ quiet: true });
+    return out;
+  },
   get backupKey() { return backupKey(); },
   readPref: (k) => prefs.get(k),
   setStatsSeg(seg) {
@@ -1087,7 +1105,10 @@ function render(opts = {}) {
 function lockSignature() {
   if (!state.model) return "";
   let sig = deadlinePassed(state.model, state.week, state.nowTs) ? "D" : "d";
-  for (let i = 0; i < MATCHES_PER_WEEK; i++) sig += isLocked(state.model, state.week, i, state.nowTs) ? "1" : "0";
+  for (let i = 0; i < MATCHES_PER_WEEK; i++) {
+    // kilit + yazılabilirlik: admin'in yeniden açtığı süre dolunca da yeniden çizilir (14. iş)
+    sig += (isLocked(state.model, state.week, i, state.nowTs) ? 1 : 0) + (isWritable(state.model, state.week, i, state.nowTs) ? 2 : 0);
+  }
   return sig;
 }
 
@@ -1096,7 +1117,7 @@ function tick() {
   const before = lockSignature();
   state.nowTs = clock();
   if (lockSignature() !== before) {
-    if (pruneLockedDraft()) toast("Maç başladı; kaydedilmemiş tahminler gitti.", "warn");
+    if (pruneLockedDraft()) toast("Tahminler kapandı; kaydedilmemiş olanlar gitti.", "warn");
     state.reactions = {};   // yeni kilitlenen maçın tepkileri de okunsun
     render();
     updateAppBadge();

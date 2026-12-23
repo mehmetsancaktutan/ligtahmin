@@ -31,7 +31,7 @@ language sql immutable set search_path = '' as $$
   select '2026-27'::text;
 $$;
 
--- ======== AYARLAR (yeniden çalıştırılabilir — tools/build-setup.mjs "tur13" güncellemesi bu bölümü alır) ========
+-- ---------- AYARLAR ----------
 
 -- JSON değer zaman damgası dizgesi mi (saat dilimli ISO)? Uygunsa null, değilse sebep.
 create or replace function private.json_ts_problem(v jsonb) returns text
@@ -123,7 +123,7 @@ $$;
 --                     (Admin > Tahmin kapanışı "Kaydet"; ara bir kuralla damga basılmasın). Kendisi saklanmaz.
 -- Kapanış ayarı değişmeden ÖNCE o an kilitli bütün maçlar damgalanır (private.stamp_locks): değişiklik geriye dönük kilit
 -- açmaz (başkalarının tahmini bir kez göründüyse o maç yeniden tahmine açılmaz).
--- half_freeze yalnız sunucu tarafından yazılır (private.freeze_half).
+-- half_freeze yalnız sunucu tarafından yazılır (private.freeze_half). Değişiklikler admin_log'a tetikle yazılır (90_admin.sql).
 create or replace function public.admin_set_setting(p_key text, p_value jsonb) returns jsonb
 language plpgsql security definer set search_path = '' as $$
 begin
@@ -187,7 +187,6 @@ revoke all on function public.current_season(), public.season_lock_at(), public.
 grant execute on function public.current_season(), public.season_lock_at(), public.relegation_count(),
                           public.admin_set_setting(text, jsonb)
   to authenticated;
--- ======== AYARLAR SONU ========
 
 -- ---------- SONUÇ KAYDI ----------
 

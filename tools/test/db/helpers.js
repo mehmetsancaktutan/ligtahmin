@@ -22,7 +22,7 @@ export const SKIP = PGlite ? false : `PGlite bulunamadı (${PGLITE_DIR}) — ver
 export const MOCK_SQL = readFileSync(join(HERE, "supabase-mock.sql"), "utf8");
 /** 40_cron.sql hariç (pg_cron/pg_net PGlite'ta yok). */
 export const DB_PARTS = ["00_schema.sql", "10_seed.sql", "20_sync.sql", "30_push.sql", "50_admin.sql", "60_invite.sql",
-  "70_game.sql", "70_reactions.sql", "80_season.sql", "85_goals.sql", "85_goals_seed.sql"];
+  "70_game.sql", "70_reactions.sql", "80_season.sql", "85_goals.sql", "85_goals_seed.sql", "90_admin.sql"];
 /** Testlerde joker/derbi kuralları varsayılan olarak bu haftadan (KURULUM varsayılanıyla aynı). */
 export const TEST_RULES_FROM_WEEK = 16;
 export const readPart = (name, rules = TEST_RULES_FROM_WEEK) =>

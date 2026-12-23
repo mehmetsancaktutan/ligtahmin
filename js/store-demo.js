@@ -13,12 +13,14 @@ import {
   INVITE_ALPHABET, INVITE_DAYS, normalizeInviteStatus, normalizePushStatus,
   applyJoker, applyRulesFromWeek, reactionProblem, reactionError, summarizeReactions, isReactionEmoji,
   applySeasonPick, applySeasonAnswer, applySetting, resultWarnings, normalizeResultLog,
+  applyReopen, applyReclose, applyAdminPrediction, applyAdminJoker, applyFixture, applyAutoFixture, normalizeAdminLog, isTeamCode,
+  settingFields, SETTING_KEYS, cleanAutoState,
 } from "./store.js";
 import {
   buildSeed, demoFixtureTimes, demoSourceFor, demoApiScores, demoReactions, DEMO_RULES_FROM_WEEK, DEMO_JOKERS,
   addDemoSeasonPicks, demoResultLog, demoGoals,
 } from "./demo-seed.js";
-import { MATCHES_PER_WEEK, WEEKS, PLAYERS, isPlayer, isWeek, isIdx } from "./data.js";
+import { MATCHES_PER_WEEK, WEEKS, PLAYERS, PLAYER_TEAM, isPlayer, isWeek, isIdx } from "./data.js";
 import { dict, hasOwn, isPlainObject } from "./util.js";
 import { isComplete, isDerbyMatch, RULES_OFF } from "./scoring.js";
 import { isLocked } from "./lock.js";
@@ -71,6 +73,21 @@ function decorate(model, ext, t) {
       if (list && isComplete(r) && goalsFit(list, r)) (model.goals[w] ??= dict())[i] = list.map((g) => ({ ...g }));
     }
   }
+  // 14. iş: admin'in elle saat/durumu, yeniden açması ve "admin girdi" işaretleri
+  for (const [w, row] of Object.entries(ext.fx || {})) {
+    for (const [i, x] of Object.entries(row)) {
+      const f = model.fixtures[Number(w)]?.[Number(i)];
+      if (!f) continue;
+      f.reopenUntil = x.reopenUntil ?? null;
+      f.reopenStarted = x.reopenStarted === true;
+      if (x.manual) {
+        Object.assign(f, { manual: true, autoState: { kickoff: f.kickoff, tentative: f.tentative, status: f.status },
+          kickoff: x.kickoff, tentative: x.tentative, status: x.status });
+      }
+    }
+  }
+  model.byAdmin = dict();
+  for (const [p, w, i] of ext.byAdmin || []) (((model.byAdmin[p] ??= dict())[w] ??= dict())[i] = true);
   model.resultSource = dict();
   for (const w of Object.keys(model.results)) {
     for (const i of Object.keys(model.results[w])) {
@@ -89,7 +106,7 @@ function goalsFit(list, r) {
 
 const defaultExt = () => ({
   resultSource: {}, prefs: { reminders: true, results: true }, subs: [], invites: {}, reactions: null,
-  resultLog: null, seasonSeeded: false, locks: {},
+  resultLog: null, seasonSeeded: false, locks: {}, fx: {}, byAdmin: [], adminLog: [], teams: {}, unlinked: [],
 });
 
 /** Kilit damgaları {hafta: {maç: ISO}} (yalnız geçerli hafta/maç ve zaman). */
@@ -113,6 +130,47 @@ function locksOf(model) {
       const at = model.fixtures?.[w]?.[i]?.lockedAt;
       if (at) (out[w] ??= {})[i] = at;
     }
+  }
+  return out;
+}
+
+/** Admin'in maç ayarları {hafta: {maç: {reopenUntil, reopenStarted, manual, kickoff, tentative, status}}} (persist için; yalnız dolu olanlar). */
+function fxOf(model) {
+  const out = {};
+  for (let w = 1; w <= WEEKS; w++) {
+    for (let i = 0; i < MATCHES_PER_WEEK; i++) {
+      const f = model.fixtures?.[w]?.[i];
+      if (!f || (!f.reopenUntil && !f.manual)) continue;
+      const open = { reopenUntil: f.reopenUntil, reopenStarted: f.reopenStarted === true };
+      (out[w] ??= {})[i] = f.manual ? { ...open, manual: true, kickoff: f.kickoff, tentative: f.tentative, status: f.status } : open;
+    }
+  }
+  return out;
+}
+
+/** Kayıtlı maç ayarlarını doğrular. */
+function readFx(v) {
+  const out = {};
+  if (!isPlainObject(v)) return out;
+  for (const [w, row] of Object.entries(v)) {
+    if (!isWeek(Number(w)) || !isPlainObject(row)) continue;
+    for (const [i, x] of Object.entries(row)) {
+      if (!isIdx(Number(i)) || !isPlainObject(x)) continue;
+      const open = {
+        reopenUntil: typeof x.reopenUntil === "string" && Number.isFinite(Date.parse(x.reopenUntil)) ? x.reopenUntil : null,
+        reopenStarted: x.reopenStarted === true,
+      };
+      (out[w] ??= {})[i] = x.manual === true ? { ...open, manual: true, ...cleanAutoState(x) } : open;
+    }
+  }
+  return out;
+}
+
+/** "Admin girdi" işaretleri [[oyuncu, hafta, maç]] (persist için). */
+function byAdminOf(model) {
+  const out = [];
+  for (const [p, weeks] of Object.entries(model.byAdmin || {})) {
+    for (const [w, row] of Object.entries(weeks)) for (const i of Object.keys(row)) if (row[i] === true) out.push([p, Number(w), Number(i)]);
   }
   return out;
 }
@@ -232,6 +290,8 @@ export function createDemoStore(opts = {}) {
       const src = {};
       for (const w of Object.keys(model.resultSource || {})) src[w] = { ...model.resultSource[w] };
       ext.locks = locksOf(model);
+      ext.fx = fxOf(model);
+      ext.byAdmin = byAdminOf(model);
       storage.setItem(DEMO_EXT_KEY, JSON.stringify({ ...ext, resultSource: src }));
       persistent = true;
     } catch {
@@ -257,6 +317,12 @@ export function createDemoStore(opts = {}) {
       out.resultLog = readLog(v.resultLog);
       out.seasonSeeded = v.seasonSeeded === true;
       out.locks = readLocks(v.locks);
+      out.fx = readFx(v.fx);
+      out.byAdmin = (Array.isArray(v.byAdmin) ? v.byAdmin : [])
+        .filter((x) => Array.isArray(x) && isPlayer(x[0]) && isWeek(x[1]) && isIdx(x[2])).slice(0, 3000);
+      out.adminLog = normalizeAdminLog(v.adminLog).slice(0, LOG_MAX);
+      for (const p of PLAYERS) if (isTeamCode(v.teams?.[p])) out.teams[p] = v.teams[p];
+      out.unlinked = (Array.isArray(v.unlinked) ? v.unlinked : []).filter(isPlayer);
       return out;
     } catch {
       return defaultExt();
@@ -344,6 +410,22 @@ export function createDemoStore(opts = {}) {
     return out;
   }
 
+  /** İşlem kaydına satır ekler (SQL private.log_admin). */
+  function logAdmin(action, detail) {
+    const id = ext.adminLog.reduce((m, r) => Math.max(m, r.id), 0) + 1;
+    ext.adminLog = [{ id, at: new Date(now()).toISOString(), actor: "Admin", action, detail }, ...ext.adminLog].slice(0, LOG_MAX);
+    persist();
+  }
+  const fxState = (f) => ({ kickoff: f.kickoff, status: f.status, manual: f.manual });
+  const openMap = (week, idx) => {
+    const out = {};
+    for (const [i, f] of Object.entries(model.fixtures[week] || {})) {
+      if ((idx === null || Number(i) === idx) && Date.parse(f.reopenUntil ?? "") > now()) out[i] = f.reopenUntil;
+    }
+    return Object.keys(out).length ? out : null;
+  };
+  const unlinked = (p) => DEMO_UNLINKED.includes(p) || ext.unlinked.includes(p);
+
   function conflictList() {
     const out = [];
     for (const w of Object.keys(api)) {
@@ -373,7 +455,11 @@ export function createDemoStore(opts = {}) {
       await mutate((m) => applyResults(m, week, changes), { log: true });
     },
     async setDeadline(week, iso) {
-      await mutate((m) => applyDeadline(m, week, iso));
+      ensure();
+      const old = model.deadlines[week] ?? null;
+      await mutate((m) => applyDeadline(m, week, iso, now()));
+      const next = model.deadlines[week] ?? null;
+      if (old !== next) logAdmin("deadline", { week, old, new: next });
     },
     async exportLegacy() { ensure(); return toLegacy(model); },
 
@@ -394,8 +480,78 @@ export function createDemoStore(opts = {}) {
       await mutate((m) => applySeasonAnswer(m, question, teams));
     },
     async setSetting(key, value) {
+      ensure();
+      const before = model.settings || {};
       await mutate((m) => applySetting(m, key, value, now()));
+      const changed = settingFields(key, value);
+      for (const [k, field] of Object.entries(SETTING_KEYS)) {
+        if (field in changed && before[field] !== model.settings[field]) logAdmin("setting", { key: k, old: before[field] ?? null, new: model.settings[field] });
+      }
     },
+
+    // ---- 14. iş: admin yetkileri (SQL 90_admin.sql) ----
+    async reopen(week, idx, untilIso, started = false) {
+      ensure();
+      const old = isWeek(week) ? openMap(week, idx) : null;
+      const r = await mutate((m) => applyReopen(m, week, idx, untilIso, started, now()));
+      if (r.opened) logAdmin("reopen", { week, idx, started: !!started, opened: r.opened, skipped_started: r.skippedStarted, old, new: untilIso });
+      return r;
+    },
+    async reclose(week, idx = null) {
+      ensure();
+      const old = isWeek(week) ? openMap(week, idx) : null;
+      const r = await mutate((m) => applyReclose(m, week, idx, now()));
+      if (r.closed) logAdmin("reclose", { week, idx, closed: r.closed, old });
+      return r;
+    },
+    async setPredictionFor(player, week, idx, entry) {
+      ensure();
+      const old = model.predictions[player]?.[week]?.[idx] ?? null;
+      const changed = await mutate((m) => applyAdminPrediction(m, player, week, idx, entry));
+      if (changed) logAdmin("prediction", { player, week, idx, old, new: entry });
+      return changed;
+    },
+    async setJokerFor(player, week, idx) {
+      ensure();
+      const old = model.jokers?.[player]?.[week] ?? null;
+      const changed = await mutate((m) => applyAdminJoker(m, player, week, idx));
+      if (changed) logAdmin("joker", { player, week, old, new: idx });
+      return changed;
+    },
+    async setFixture(week, idx, change) {
+      ensure();
+      const old = model.fixtures[week]?.[idx];
+      await mutate((m) => applyFixture(m, week, idx, change, now()));
+      logAdmin("fixture", { week, idx, old: fxState(old), new: fxState(model.fixtures[week][idx]) });
+    },
+    async autoFixture(week, idx) {
+      ensure();
+      const old = model.fixtures[week]?.[idx];
+      if (await mutate((m) => applyAutoFixture(m, week, idx, now()))) {
+        logAdmin("fixture_auto", { week, idx, old: fxState(old), new: fxState(model.fixtures[week][idx]) });
+      }
+    },
+    async players() {
+      ensure();
+      return PLAYERS.map((p, k) => ({ id: k + 1, name: p, login: "", team: ext.teams[p] ?? PLAYER_TEAM[p] }));
+    },
+    async setTeam(player, team) {
+      ensure();
+      if (!isPlayer(player) || !isTeamCode(team)) throw new StoreError("INVALID", "Oyuncu ya da takım geçersiz.");
+      const old = ext.teams[player] ?? PLAYER_TEAM[player];
+      if (old === team) return;
+      ext.teams[player] = team;
+      logAdmin("team", { player, old, new: team });
+    },
+    async unlink(player) {
+      ensure();
+      if (!isPlayer(player)) throw new StoreError("INVALID", "Oyuncu bilinmiyor.");
+      const old = !unlinked(player);
+      if (old) ext.unlinked.push(player);
+      logAdmin("unlink", { player, old, new: false });
+      return this.createInvite({ player });
+    },
+    async adminLog(limit = 20) { ensure(); return normalizeAdminLog(ext.adminLog.slice(0, limit)); },
     async resultLog(limit = 20) {
       ensure();
       const n = Math.max(1, Math.min(Number.isInteger(limit) ? limit : 20, 200));
@@ -503,7 +659,7 @@ export function createDemoStore(opts = {}) {
       const on = new Set(["Bora", "Furkan", "Rıdvan"]);
       if (ext.subs.length) on.add("Batuhan");
       return normalizePushStatus([
-        ...PLAYERS.map((p, k) => ({ player_id: k + 1, name: p, linked: !DEMO_UNLINKED.includes(p), push: !DEMO_UNLINKED.includes(p) && on.has(p),
+        ...PLAYERS.map((p, k) => ({ player_id: k + 1, name: p, linked: !unlinked(p), push: !unlinked(p) && on.has(p),
           reminders: p === "Batuhan" ? ext.prefs.reminders : true })),
         { player_id: null, name: "Admin", linked: true, push: false, reminders: true },
       ]);
@@ -516,7 +672,7 @@ export function createDemoStore(opts = {}) {
         const pending = !!exp && Date.parse(exp) > t;
         return { player_id: key === "Admin" ? null : PLAYERS.indexOf(key) + 1, name: key, linked, pending, expires_at: pending ? exp : null };
       };
-      return normalizeInviteStatus([...PLAYERS.map((p) => row(p, !DEMO_UNLINKED.includes(p))), row("Admin", true)]);
+      return normalizeInviteStatus([...PLAYERS.map((p) => row(p, !unlinked(p))), row("Admin", true)]);
     },
   };
 }
@@ -551,6 +707,15 @@ export function createBackupStore(record, fileName = "") {
     saveSeasonPick: deny,
     setSeasonAnswer: deny,
     setSetting: deny,
+    reopen: deny,
+    reclose: deny,
+    setPredictionFor: deny,
+    setJokerFor: deny,
+    setFixture: deny,
+    autoFixture: deny,
+    setTeam: deny,
+    unlink: deny,
+    async adminLog() { return []; },
     async resultLog() { return []; },
     async resultWarnings() { return []; },
     async pushStatus() { return []; },

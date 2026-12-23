@@ -90,7 +90,7 @@ Bu adımlar bir kez yapılır. Panelde menü adları biraz farklı olabilir; ara
 
 8. **Eski veriyi aktar.** Ne zaman yaptığın fark etmez. Otomatik sonuç ilk saatte geçmiş haftaların sonuçlarını kendisi doldurur;
    sonra aktarılan eski sonuç otomatik skordan farklıysa eski sitedeki değer yazılır ve **Admin → Çakışmalar** listesinde
-   görünür (istersen "API'yi kabul et"). Aynıysa dokunulmaz. Başlama saati henüz gelmemiş maçın sonucu aktarılmaz.
+   görünür (istersen "Otomatik skoru kullan"). Aynıysa dokunulmaz. Başlama saati henüz gelmemiş maçın sonucu aktarılmaz.
    Tahminler her durumda aktarılır.
    1. Arkadaşlara "eski siteye artık tahmin yazmayın" de. Yedekten sonra eski siteye yazılan tahmin yeni siteye geçmez.
    2. Batuhan jsonbin panelinden yedeği (JSON dosyası) indirip sana gönderir.
@@ -127,7 +127,7 @@ Bu adımlar bir kez yapılır. Panelde menü adları biraz farklı olabilir; ara
 - [ ] Puan Durumu eski siteyle aynı.
 - [ ] Birinin girdiği tahmin, hafta kapanmadan diğerlerine görünmüyor; haftanın ilk maçından 1 saat önce haftanın bütün tahminleri
       herkese açılıyor.
-- [ ] Hafta kapandıktan sonra (Pazartesi maçı dahil) hiçbir tahmin ve joker değiştirilemiyor.
+- [ ] Hafta kapandıktan sonra (Pazartesi maçı dahil) hiçbir tahmin ve joker değiştirilemiyor (admin Kilidi aç ile açmadıkça).
 - [ ] Birkaç saat içinde Tahmin ekranında maç saatleri görünüyor (ör. "Cmt 19:00").
 - [ ] **Admin** sekmesinde otomatik sonuç bölümünde "Son çekme" dolu (5 dakikada bir çalışır). "1015" hatası görünürse bekle;
       kendisi yeniden dener.
@@ -140,6 +140,15 @@ Bu adımlar bir kez yapılır. Panelde menü adları biraz farklı olabilir; ara
 - [ ] **Edge Functions → bildirim → Logs** bölümünde hata yok.
 - [ ] GitHub **Actions → Uyku önleme** son çalışması yeşil (haftada 2 kez çalışır).
 - [ ] **Admin** sekmesinde sonuç uyarıları, son sonuç kayıtları ve "son yedek" satırı görünüyor.
+
+## Kurulu projeyi güncelleme (14. iş: admin yetkileri)
+
+Sıra önemli: önce veritabanı, sonra fonksiyon, sonra site.
+1. **SQL Editor**'de `supabase/update-14.sql` dosyasının tamamını çalıştır (KURULUM + update-13 üstüne; tek işlem, yeniden
+   çalıştırmak zararsız). Kapalı maçlar kapalı kalır, tahminler ve puanlar değişmez.
+2. `bildirim` fonksiyonunu yeniden yayınla (`index.ts` + `logic.ts`). Veritabanından önce yayınlanırsa yeni sütunu bulamaz ve
+   hiçbir bildirim göndermez.
+3. Siteyi yayınla (`sw.js` sürümü artmış olmalı).
 
 ## Sonra lazım olabilir
 
@@ -156,21 +165,24 @@ Bu adımlar bir kez yapılır. Panelde menü adları biraz farklı olabilir; ara
   **Auto Confirm User** işaretli. Sonra **SQL Editor**'de `select public.link_users();` (beklenen: `missing` boş, `admin` true;
   tekrar çalıştırmak zararsız). Bu yolda şifreyi sen koyarsın; kişi girince **Ben → Şifremi değiştir** ile kendininkini koysun.
 - **Haftalık kilit (6. tur).** Haftanın ilk maçından 1 saat önce o haftanın BÜTÜN tahminleri ve jokeri kapanır, herkesin tahmini
-  açılır. Ertelenen maç bu hesaba girmez ama haftayla birlikte kilitlenir. Admin haftaya son saat koyarsa ve o daha erkense o
-  geçerli (Admin sekmesinde haftanın kapanış saati görünür). Tahmin girilmeyen maç 0 puan.
-- **Yanlışlıkla kilitlenen hafta ya da maç.** Kapanan hafta (ya da sonucu girilen maç) herkesin tahmini açıldığı için bir daha
-  tahmine açılmaz; sonucu ya da son saati silmek, maçın ertelenmesi kilidi açmaz (kapanışta bütün maçlara damga basılır).
-  Yanlışlıkla erken bir son saat koyduysan ya da başlamamış maça sonuç girdiysen ve kimsenin tahmini görmediğinden eminsen,
-  son saati/sonucu düzelttikten sonra **SQL Editor**'de sen çalıştır (hafta numarasını değiştir; tek maç için `and idx = 3` ekle,
-  maç sırası 0'dan başlar). Haftanın ilk maçına 1 saatten az kaldıysa işe yaramaz (hafta kuralla yine kapalıdır):
-  ```sql
-  update public.fixtures set locked_at = null where week = 16;
-  ```
+  açılır. Ertelenen maç bu hesaba girmez ama haftayla birlikte kilitlenir. Admin haftaya son saat koyarsa kapanış odur, kuraldan
+  erken de olur geç de; yalnız başlayan maç kendi saatinde kapanır (Admin → Hafta kontrolü kapanışı gösterir). Tahmin girilmeyen maç 0 puan.
+- **Kapanan haftayı ya da maçı yeniden açmak (14. iş).** **Admin → Hafta kontrolü → Kilidi aç**: süreyi (1 sa, 3 sa, bugün 23:59,
+  tarih/saat) ve kapsamı (bütün hafta / tek maç) seç. Yalnız yazma açılır; görünen tahminler gizlenmez. Başlayan ya da
+  sonucu gelen maç o anda kapanır (saati sonradan değişse de); başlamış ya da sonucu belli maç ancak "Başlamış maçları da aç" ile
+  açılır, o zaman hepsi süre dolana kadar açık kalır. Tek maç için maç kartındaki kilit
+  simgesine dokun. **Şimdi kapat** hemen kapatır. Tahmini eksik olana bir kez "Tahminler yeniden açıldı" bildirimi gider.
+- **Başkasının tahminini ya da jokerini düzeltmek (14. iş).** **Admin → Hafta kontrolü → Tahmin düzelt**: hafta ve oyuncu seç, skorları
+  ve jokeri değiştir, **Kaydet**. Kilitli ve oynanmış maçta da olur; herkes o tahminin yanında "admin" işaretini görür.
+- **Maç saati yanlış ya da maç ertelendi (14. iş).** Admin'de maç kartındaki kalem: saati yaz ya da **Ertelendi**'yi aç. Elle girilen
+  saati otomatik çekme değiştirmez (skor yine gelir); **Otomatiğe dön** ile geri alınır. Kapanmış maçı açmaz.
+- **Yapılan işlemler.** **Admin → Son işlemler** son 20 admin işlemini eski ve yeni değeriyle gösterir.
 - **Saati kesin olmayan maçlar.** TheSportsDB ileri haftalarda gerçek saat yerine yer tutucu verir (bütün maçlar aynı saatte,
   çoğunlukla Pazar 15:00). Tahmin ekranında "saat belli değil" yazar. Böyle bir haftada tahminler, ilk yer tutucu günün 2 gün
   öncesi saat 19:00'da kapanır (Pazar → Cuma 19:00); kesin saatli bir maç daha erkense ondan 1 saat önce. Gerçek ilk maç daha
   erkense (ör. Perşembe) Admin sekmesinin uyarısıyla haftaya son saat koy: son saat konunca bu tahmin yerine o geçerli.
-  Gerçek saatler gelince kendiliğinden güncellenir ve oyunculara bir kez "programı belli" bildirimi gider.
+  Gerçek saatler gelince kapanış kendiliğinden güncellenir (haftaya son saat koyduysan güncellenmez, son saat geçerli kalır:
+  saatler kesinleşince **Kaldır** ile sil) ve oyunculara bir kez "programı belli" bildirimi gider.
 - **Bildirimler (6. tur).** Hatırlatma haftanın kapanışına göre: 24 saat önce (o hafta hiç tahmini olmayana), 2 saat önce (eksik
   tahmini ya da jokeri olana) ve 30 dakika önce "son çağrı" (hâlâ eksiği olana). Her biri haftada bir kez. 23:00–09:00 arası
   sessiz saat: 24 ve 2 saatlik hatırlatma o saate denk gelirse akşam 22:50'de gider; son çağrı gece de gider. Hafta sonucu ve

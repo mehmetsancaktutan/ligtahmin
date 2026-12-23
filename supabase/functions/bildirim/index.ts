@@ -1,7 +1,7 @@
 // Edge Function "bildirim" (verify_jwt = false; yetkiyi kendisi denetler).
 //
 //   POST {job:"cron"}  + x-cron-token: <app_secrets.cron_token>   → hatırlatma (haftanın kapanışına göre 24 sa / 2 sa / son çağrı)
-//                                                                   + program + hafta sonucu + sezon tahmini bildirimleri
+//                                                                   + admin yeniden açtı (14. iş) + program + hafta sonucu + sezon tahmini bildirimleri
 //                                                                   (sessiz saatte 23–09 program, hafta sonucu ve sezon bekler;
 //                                                                   24 sa ve 2 sa hatırlatma sessiz saatten önceye alınır)
 //   POST {job:"test"}  + Authorization: Bearer <kullanıcı JWT>     → yalnız o kullanıcıya deneme bildirimi
@@ -32,6 +32,8 @@ import {
   reminderTargets,
   closeRuleFrom,
   reminderTtl,
+  reopenedWeeks,
+  reopenTargets,
   resultKey,
   resultPayload,
   type ResultRow,
@@ -220,7 +222,7 @@ async function runCron(db: SupabaseClient, send: Sender) {
     db.from("notification_prefs").select("user_id, reminders, results").then((r: PgRes) => must<PrefRow[]>(r, "notification_prefs")),
     db.from("push_subscriptions").select("id, user_id, endpoint, p256dh, auth").then((r: PgRes) => must<SubRow[]>(r, "push_subscriptions")),
     db.from("weeks").select("week, deadline, program_at").then((r: PgRes) => must<WeekRow[]>(r, "weeks")),
-    db.from("fixtures").select("week, idx, home, away, kickoff, status, kickoff_tentative, locked_at").order("week").order("idx").limit(1000)
+    db.from("fixtures").select("week, idx, home, away, kickoff, status, kickoff_tentative, locked_at, reopen_until, reopen_started").order("week").order("idx").limit(1000)
       .then((r: PgRes) => must<FixtureRow[]>(r, "fixtures")),
     db.from("results").select("week, idx, home, away, source, updated_at").limit(1000)
       .then((r: PgRes) => must<ResultRow[]>(r, "results")),
@@ -241,7 +243,9 @@ async function runCron(db: SupabaseClient, send: Sender) {
   // Gereken haftaların tahminleri (hatırlatma penceresi + bildirilecek haftalar). Sessiz saatte hafta sonucu bekler.
   const remindWeeks = new Set(reminderWeeks({ now, weeks, fixtures, results, closeRule }).map((w) => w.week));
   const announce = summary.quiet ? [] : weeksToAnnounce({ now, fixtures, results });
-  const needWeeks = [...new Set([...remindWeeks, ...announce])];
+  // 14. iş: admin'in yeniden açtığı maçların haftaları (tahminleri okunmalı ki eksiği olan bulunsun)
+  const reopened = reopenedWeeks({ now, weeks, fixtures, results, closeRule }).map((w) => w.week);
+  const needWeeks = [...new Set([...remindWeeks, ...announce, ...reopened])];
   const [predictions, jokers, teams]: [PredictionRow[], JokerRow[], TeamRow[]] = needWeeks.length
     ? await Promise.all([
       db.from("predictions").select("player_id, week, idx, home, away").in("week", needWeeks).limit(5000)
@@ -263,6 +267,19 @@ async function runCron(db: SupabaseClient, send: Sender) {
   for (const t of targets) {
     if (!claimedR.has(t.key)) continue; // başka bir çağrı ya da önceki tur gönderdi
     const r = await deliver(db, send, [{ subs: subsByUser.get(t.userId) ?? [], payload: t.payload, ttl: reminderTtl(now.getTime(), t.closeAt) }]);
+    if (r.sent === 0 && r.failed > 0) await releaseKey(db, t.key);
+    if (r.sent > 0) summary.reminders++;
+    tally = add(tally, r);
+  }
+
+  // (1a) Admin kilidi yeniden açtı (14. iş): o maçlarda tahmini eksik olana bir kez (sessiz saatte logic.ts boş döner).
+  const reopenT = reopened.length
+    ? reopenTargets({ now, players, weeks, fixtures, results, predictions, prefs, userIds: subsByUser.keys(), closeRule })
+    : [];
+  const claimedO = await claimKeys(db, reopenT.map((t) => t.key));
+  for (const t of reopenT) {
+    if (!claimedO.has(t.key)) continue;
+    const r = await deliver(db, send, [{ subs: subsByUser.get(t.userId) ?? [], payload: t.payload, ttl: reminderTtl(now.getTime(), t.until) }]);
     if (r.sent === 0 && r.failed > 0) await releaseKey(db, t.key);
     if (r.sent > 0) summary.reminders++;
     tally = add(tally, r);

@@ -70,12 +70,12 @@ test("weekMatrix: hücre (tahmin, şekil, puan, joker ×2), derbi satırı (×2,
   assert.equal(derby.derbyActive, true);
   assert.deepEqual(derby.actual, { home: 2, away: 1 });
   const bat = derby.cells[PLAYERS.indexOf("Batuhan")];
-  assert.deepEqual(bat, { player: "Batuhan", pred: { home: 2, away: 1 }, text: "2-1", kind: "exact", mark: "★", points: 6, joker: false, mult: 2 });
+  assert.deepEqual(bat, { player: "Batuhan", pred: { home: 2, away: 1 }, text: "2-1", kind: "exact", mark: "★", points: 6, byAdmin: false, joker: false, mult: 2 });
   assert.deepEqual(x.rows[0].cells[PLAYERS.indexOf("Batuhan")],
-    { player: "Batuhan", pred: { home: 1, away: 0 }, text: "1-0", kind: "exact", mark: "★", points: 6, joker: true, mult: 2 });
+    { player: "Batuhan", pred: { home: 1, away: 0 }, text: "1-0", kind: "exact", mark: "★", points: 6, byAdmin: false, joker: true, mult: 2 });
   assert.ok(x.rows.every((r) => r.cells.every((c) => c.mult <= 2)), "×4 yok");
   const ahmet = x.rows[0].cells[PLAYERS.indexOf("Ahmet")];
-  assert.deepEqual(ahmet, { player: "Ahmet", pred: null, text: "—", kind: "none", mark: "—", points: 0, joker: false, mult: 1 });
+  assert.deepEqual(ahmet, { player: "Ahmet", pred: null, text: "—", kind: "none", mark: "—", points: 0, byAdmin: false, joker: false, mult: 1 });
   const bora1 = x.rows[1].cells[PLAYERS.indexOf("Bora")];
   assert.equal(bora1.mark, "★"); assert.equal(bora1.points, 6); assert.equal(bora1.joker, true); assert.equal(bora1.mult, 2);
   assert.equal(x.rows[2].cells[PLAYERS.indexOf("Bora")].mark, "✓");

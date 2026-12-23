@@ -88,7 +88,9 @@ test("KURULUM.sql (40_cron hariç) boş Supabase taklidinde baştan sona çalı�
                    "public.week_close_at", "public.week_closed", "private.stamp_locks", "public.admin_push_status",
                    "private.mark_program", "private.pick_job", "private.pick_timeline", "private.apply_timeline_json",
                    "public.close_mode", "public.close_before", "public.match_close_at", "private.week_close_hafta",
-                   "private.match_close_mac"]) {
+                   "private.match_close_mac",
+                   "public.match_writable", "public.admin_reopen", "public.admin_reclose", "public.admin_set_prediction", "public.admin_set_joker",
+                   "public.admin_set_fixture", "public.admin_auto_fixture", "public.admin_set_team", "public.admin_unlink", "public.admin_recent_log"]) {
     assert.ok(fns.includes(f), f);
   }
   // kurulumdan sonraki adım (davet yolu): ilk admin kodu SQL Editor'den
@@ -120,7 +122,7 @@ test("build-setup sezon: 40_cron (adresli, devre dondurma çağrısıyla) + 80_s
   assert.match(up, /^begin;$/m);
   assert.match(up.trimEnd(), /commit;$/);
   assert.throws(() => buildSeasonUpdate("http://x"), /Geçersiz proje adresi/);
-  assert.equal(PARTS.at(-1), "85_goals_seed.sql");
+  assert.equal(PARTS.at(-1), "90_admin.sql");
 });
 
 test("build-setup tur7: 00_schema'nın yalnız KİLİT bölümü + 20_sync + 30_push + 40_cron + 80_season + 85_goals + seed; adres zorunlu", () => {
