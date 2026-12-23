@@ -1793,6 +1793,13 @@ begin
   return private.new_invite(p_player, false);
 end $$;
 
+-- ---------- GİRİŞ LİSTESİ ----------
+
+-- Hesabı açılmış isim giriş ekranındaki listede görünmez. Giriş yapmamış ziyaretçi yalnız "sahipli mi"yi okur; user_id kapalı kalır.
+-- Admin bağlantıyı koparınca (admin_unlink) isim listeye döner.
+alter table public.players add column if not exists claimed boolean generated always as (user_id is not null) stored;
+grant select (claimed) on public.players to anon;
+
 -- ---------- YETKİ ----------
 
 revoke all on function private.log_admin(text, jsonb), private.log_deadline(), private.log_setting(),

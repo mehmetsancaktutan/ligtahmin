@@ -617,6 +617,11 @@ export function createSupabaseStore({ client, now = () => Date.now(), userAgent 
     // ---------- oturum ----------
     session,
     async players() { return (await loadPlayers()).map((p) => ({ ...p })); },
+    /** Hesabı henüz açılmamış oyuncuların adları (giriş ekranı; oturumsuz okunur, önbelleklenmez). */
+    async openNames() {
+      const rows = await run(client.from("players").select("name, claimed").order("id", { ascending: true }), "Oyuncular yüklenemedi.");
+      return (Array.isArray(rows) ? rows : []).filter((p) => p.claimed === false && isPlayer(p.name)).map((p) => p.name);
+    },
     async signIn(login, password) {
       if (typeof login !== "string" || !LOGINS.has(login)) throw new StoreError("INVALID", "Oyuncu bilinmiyor.");
       if (typeof password !== "string" || !password) throw new StoreError("AUTH", "Şifre yanlış");

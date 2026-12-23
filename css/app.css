@@ -623,6 +623,7 @@ html[data-theme="gece"] .form-box.is-best { color: #1a0a20; }
   background: url("../icons/icon-192.png") center / cover no-repeat; box-shadow: 0 8px 24px rgba(0, 0, 0, .3);
 }
 .login-grid .login-card { min-height: 72px; }
+.login-have { margin-top: 14px; }
 .login-links { display: flex; justify-content: center; flex-wrap: wrap; gap: 4px 18px; margin-top: 14px; }
 .login-admin, .login-link {
   min-height: 44px; padding: 0 10px; border: 0; background: transparent; color: var(--text);
@@ -637,7 +638,6 @@ html[data-theme="gece"] .form-box.is-best { color: #1a0a20; }
 .input-code::placeholder { letter-spacing: .08em; color: var(--muted); font-weight: 400; opacity: .7; }   /* dolu değer gibi görünmesin */
 .login-form { display: grid; gap: 10px; }
 .login-who { display: flex; align-items: center; justify-content: center; gap: 10px; font-family: var(--font-display); font-weight: 800; font-size: 30px; margin-bottom: 4px; }
-.login-who-admin { color: var(--danger); }
 .login-error { margin: 0; color: var(--wrong); font-weight: 700; text-align: center; }
 .login-error[hidden] { display: none; }
 

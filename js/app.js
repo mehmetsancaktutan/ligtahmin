@@ -13,7 +13,7 @@ import { StoreError, legacyPayload, BACKUP_KEY } from "./store.js";
 import { createDemoStore, createBackupStore, parseDemoNow } from "./store-demo.js";
 import { fromLegacy } from "./legacy.js";
 import {
-  pickMode, SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, SUPABASE_JS_URL,
+  pickMode, PLAYER_LOGIN, ADMIN_LOGIN, SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, SUPABASE_JS_URL,
 } from "./config.js";
 import { registerServiceWorker, updateServiceWorker, listenInstallPrompt, currentSubscription, setBadge, platformInfo } from "./push.js";
 import { h, clear, playerBadge, teamColors, modal, closeModal, toast, icon, ballMark, settleHistory } from "./ui/dom.js";
@@ -28,6 +28,7 @@ import { reducedMotion } from "./ui/viz.js";
 import { formatIstanbul, withTimeout } from "./util.js";
 
 const ME_KEY = "akd-me";
+const LOGIN_KEY = "akd-login";   // bu cihazda en son girilen giriş adı (şifre değil)
 /** 8. tur: tek tarz (Gece). Eski tarz tercihi okunmaz, açılışta silinir. */
 const OLD_THEME_KEY = "akd-theme";
 const THEME = "gece";
@@ -55,7 +56,10 @@ const state = {
   store: null,
   session: null,             // Supabase: {userId, playerId, player, isAdmin}
   needLogin: false,
-  loginPick: null,
+  loginPick: null,           // davet kodu ekranında seçilen boştaki isim
+  loginView: null,           // null (kendiliğinden) | "list" | "form"
+  loginName: null,           // "Hesabım var" alanındaki ad
+  openNames: undefined,      // hesabı açılmamış isimler; undefined: okunmadı, null: okunamadı
   loginError: null,
   model: null,
   me: null,
@@ -507,6 +511,8 @@ async function signIn(login, password) {
     const sess = await withTimeout(state.store.signIn(login, password), 15000);
     if (!sess) return "Giriş yapılamadı.";
     state.loginPick = null;
+    state.loginView = null;
+    state.loginName = null;
     state.loginError = null;
     await afterLogin(sess);
     return null;
@@ -520,6 +526,7 @@ async function afterLogin(sess) {
   state.session = sess;
   state.needLogin = false;
   state.me = sess.player || (sess.isAdmin ? ADMIN : null);
+  if (state.me) prefs.set(LOGIN_KEY, state.me === ADMIN ? ADMIN_LOGIN : PLAYER_LOGIN[state.me]);
   if (isPlayer(state.me)) { state.viewPlayer = state.me; state.statsPlayer = state.me; }
   if (!state.me) {
     state.loadError = "Bu hesap bir oyuncuya bağlı değil. Admin'e haber ver.";
@@ -559,8 +566,19 @@ function toLogin() {
   state.model = null;
   state.loadError = null;
   state.needLogin = true;
+  state.loginView = null;
+  state.openNames = undefined;
   state.tab = "tahmin";
   render();
+  loadOpenNames().then(() => {
+    // liste gelince yalnız liste ekranı yeniden çizilir (yazılan ad/şifre silinmesin)
+    if (state.needLogin && !state.loginInvite && !document.activeElement?.closest?.(".login-form")) render();
+  });
+}
+
+/** Giriş ekranındaki boştaki isimler. Okunamazsa null: liste yerine ad + şifre ekranı çıkar (sahipli isim hiç görünmez). */
+async function loadOpenNames() {
+  try { state.openNames = await withTimeout(liveStore.openNames(), 6000); } catch { state.openNames = null; }
 }
 
 // ---------- Anında güncelleme ----------
@@ -968,6 +986,7 @@ const app = {
   },
   get backupKey() { return backupKey(); },
   readPref: (k) => prefs.get(k),
+  lastLogin: () => prefs.get(LOGIN_KEY),
   setStatsSeg(seg) {
     if (seg === state.statsSeg) return;
     state.statsSeg = seg;
@@ -1199,6 +1218,7 @@ async function startSupabase() {
   state.store = liveStore;
   const sess = await liveStore.session();
   if (!sess) {
+    await loadOpenNames();
     state.needLogin = true;
     render();
     return;

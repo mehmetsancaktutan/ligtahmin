@@ -85,7 +85,7 @@ Bu adımlar bir kez yapılır. Panelde menü adları biraz farklı olabilir; ara
 7. **İlk admin kodu.** **SQL Editor**'de çalıştır:
    `select private.bootstrap_admin_invite();`
    Sonuç `AKD-XXXX-XXXX` biçiminde bir koddur (7 gün geçerli, tek kullanımlık; veritabanında yalnız özeti durur, kimseye gösterme).
-   Siteyi aç (yayına almadan önce Claude senin bilgisayarında açabilir) → **Davet kodum var** → kodu ve kendi şifreni (2 kez) yaz →
+   Siteyi aç (yayına almadan önce Claude senin bilgisayarında açabilir) → **Şifremi unuttum → Davet kodum var** → kodu ve kendi şifreni (2 kez) yaz →
    **Katıl**. Admin olarak girmiş olursun. Sonraki girişlerde **Admin** → şifren.
 
 8. **Eski veriyi aktar.** Ne zaman yaptığın fark etmez. Otomatik sonuç ilk saatte geçmiş haftaların sonuçlarını kendisi doldurur;
@@ -115,7 +115,7 @@ Bu adımlar bir kez yapılır. Panelde menü adları biraz farklı olabilir; ara
 10. **Oyuncuları davet et.** **Yayındaki siteden** yap (kopyalanan metne o an açık sayfanın adresi yazılır; bilgisayarındaki
     önizlemeden üretirsen yanlış adres gider). **Admin → Oyuncular** → kişinin yanında **Davet kodu üret** → **Kopyala** →
     metni o kişiye özelden gönder (site gönderim yapmaz). Metin: "Süper Lig Tahmin'e katıl: <site adresi> · Davet kodun:
-    AKD-XXXX-XXXX (7 gün geçerli)". Oyuncu sitede **Davet kodum var** → kod + kendi şifresi (2 kez) → **Katıl**; otomatik girer.
+    AKD-XXXX-XXXX (7 gün geçerli)". Oyuncu sitede kendi ismine dokunur → kod + kendi şifresi (2 kez) → **Katıl**; otomatik girer.
     Durum "Davet bekliyor"dan "Bağlı"ya döner. Kod 7 gün içinde kullanılmazsa ya da kaybolursa yeniden üret; eskisi geçersiz olur.
 
 ## Kontrol listesi
@@ -153,10 +153,10 @@ Sıra önemli: önce veritabanı, sonra fonksiyon, sonra site.
 ## Sonra lazım olabilir
 
 - **Şifresini unutan oyuncu.** Posta gitmediği için sıfırlama e-postası çalışmaz. **Admin → Oyuncular** → o kişi için
-  **Davet kodu üret** → kopyalayıp gönder. Oyuncu giriş ekranında **Davet kodum var** ile kodu ve yeni şifresini yazar;
+  **Davet kodu üret** → kopyalayıp gönder. Oyuncu giriş ekranında **Şifremi unuttum → Davet kodum var** ile kodu ve yeni şifresini yazar;
   hesabı ve tahminleri aynen kalır, yalnız şifresi değişir. (Giriş ekranındaki **Şifremi unuttum** da bunu söyler.)
 - **Admin şifresini unuttun.** **SQL Editor**'de yeniden `select private.bootstrap_admin_invite();` çalıştır, yeni kodla
-  **Davet kodum var** → yeni şifre (hesabın ve admin yetkin aynen kalır). Bu da olmazsa Supabase panelinde
+  **Şifremi unuttum → Davet kodum var** → yeni şifre (hesabın ve admin yetkin aynen kalır). Bu da olmazsa Supabase panelinde
   **Authentication → Users** → `admin@akd.example.com` → **Reset password / Update user** ile yeni şifre koy; sonra sitede
   **Ben → Şifremi değiştir** ile kendininkini yaz. Supabase paneline giriş şifreni de unutursan panelin kendi
   "şifremi unuttum" bağlantısını kullan (bu senin e-postana gider).

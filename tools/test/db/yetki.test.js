@@ -349,6 +349,20 @@ test("takım ve hesap bağlantısı: kopunca tahminler durur, abonelik silinir, 
   assert.ok(!log.includes(c) && !log.includes(ids.Bora), "kod ve hesap kimliği kayda yazılmaz");
 });
 
+test("giriş listesi: oturumsuz ziyaretçi yalnız 'claimed' okur (user_id kapalı); hesap açılınca true, admin koparınca false; kimse yazamaz", { skip: SKIP }, async () => {
+  const db = await freshDb();
+  const get = () => asAnon(db, (tx) => rows(tx, "select name from public.players where not claimed order by id")).then((r) => r.map((x) => x.name));
+  assert.equal((await get()).length, 7);
+  const ids = await setupUsers(db);
+  const linked = (await rows(db, "select name from public.players where user_id is not null")).map((x) => x.name);
+  assert.ok(linked.includes("Bora"));
+  assert.ok((await get()).every((n) => !linked.includes(n)), "hesabı açılan isim listede yok");
+  await rejects(asAnon(db, (tx) => tx.query("select user_id from public.players")), /permission denied/);
+  await rejects(asUser(db, ids.Bora, (tx) => tx.query("update public.players set user_id = null where id = 2")), /permission denied/);
+  await adm(db, ids, "select public.admin_unlink(2::smallint) r");
+  assert.ok((await get()).includes("Bora"), "admin koparınca isim geri gelir");
+});
+
 // ---------- update-14.sql ----------
 
 test("build-setup tur14: parçalar sırayla, tek işlem, cron'a dokunmaz; diskteki update-14.sql güncel", () => {

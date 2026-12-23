@@ -36,7 +36,7 @@
 //             setPredictionFor(player, week, idx, {home, away} | null) · setJokerFor(player, week, idx | null) -> değişti mi
 //             setFixture(week, idx, {kickoff?, status?}) · autoFixture(week, idx)       elle saat/erteleme · otomatiğe dön
 //             setTeam(player, takımKodu) · unlink(player) -> yeni davet kodu · adminLog(limit) -> [{id, at, actor, action, detail}]
-//             players() -> [{id, name, login, team}]
+//             players() -> [{id, name, login, team}] · openNames() -> hesabı açılmamış adlar (giriş ekranı)
 //
 // Model'e eklenenler (eski biçim yalnız settings/jokers'ı __SETTINGS__/__JOKERS__ olarak taşır):
 //   fixtures:     {hafta: {idx: {home, away, kickoff: ISO|null, status: string|null, tentative, lockedAt,
